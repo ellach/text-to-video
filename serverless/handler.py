@@ -394,64 +394,26 @@ def run_models(inp):
 
 
 def run_adedit(inp):
-    """Task "adedit": edit a template ad so it shows the user's photos (Qwen-Image-Edit-2511, in its own process).
-    Input: template_base64, optional person_base64 / product_base64.  Output: image_base64 (JPEG, same shape as the template)."""
+    """Task "adedit": erase the text, logos, people and products of a template ad (see inpaint.py), so only the design is left.
+    Input: template_base64.  Output: image_base64 (JPEG), steps (the erase mask, for debugging)."""
     t0 = time.time()
     import io
-    import json
-    import subprocess
-    import tempfile
     from PIL import Image
+    import inpaint
+    raw = inp.get("template_base64") or ""
+    if "," in raw[:80]:
+        raw = raw.split(",", 1)[1]
+    data = base64.b64decode(raw, validate=False)
+    if not 1000 < len(data) < 8 * 1024 * 1024:
+        raise JobError("template_base64 is missing or too large")
+    out, mask, info = inpaint.clean(Image.open(io.BytesIO(data)))
 
-    def pic(key):
-        raw = inp.get(key) or ""
-        if not raw:
-            return None
-        if "," in raw[:80]:
-            raw = raw.split(",", 1)[1]
-        data = base64.b64decode(raw, validate=False)
-        if not 1000 < len(data) < 8 * 1024 * 1024:
-            raise JobError(f"{key} is missing or too large")
-        return Image.open(io.BytesIO(data)).convert("RGB")
+    def jpg(im):
+        buf = io.BytesIO()
+        im.convert("RGB").save(buf, "JPEG", quality=92)
+        return base64.b64encode(buf.getvalue()).decode()
 
-    tpl, person, product = pic("template_base64"), pic("person_base64"), pic("product_base64")
-    if tpl is None:
-        raise JobError("template_base64 is required")
-    ratio = tpl.width / tpl.height
-    h = int(round((1024 * 1024 / ratio) ** 0.5 / 16) * 16)
-    w = int(round(h * ratio / 16) * 16)
-    # Several small edits in a row work much better than one big one: the model is asked for ONE change at a time.
-    steps = [
-        {"with": [], "prompt": "Remove all text, numbers, letters and logos from this advertisement. Keep everything else in the picture exactly the same."},
-        {"with": [], "prompt": "Remove every person from this picture. Fill the place where they were with the same background that surrounds them (the same colour, glow and confetti), so it looks as if nobody was ever there. Keep everything else exactly the same."},
-        {"with": [], "prompt": "Remove every product, bottle, jar and box standing on the surface. Fill their place with the same surface and background around them, so it looks empty and clean. Keep everything else exactly the same."},
-    ]
-    with tempfile.TemporaryDirectory() as td:
-        paths = {}
-        for name, im in (("template", tpl), ("person", person), ("product", product)):
-            if im is None:
-                continue
-            pth = os.path.join(td, f"{name}.jpg")
-            im.thumbnail((1280, 1280))
-            im.save(pth, "JPEG", quality=92)
-            paths[name] = pth
-        out_path = os.path.join(td, "out.jpg")
-        job = {"images": paths, "steps": steps, "width": w, "height": h, "steps_count": 0, "seed": int(inp.get("seed") or 0), "out": out_path}
-        job["steps"] = steps
-        job["steps_n"] = int(inp.get("steps") or 30)
-        jp = os.path.join(td, "job.json")
-        json.dump(job, open(jp, "w"))
-        env = dict(os.environ, PYTHONPATH="/opt/edit-libs:" + os.environ.get("PYTHONPATH", ""))
-        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "edit_runner.py"), jp], env=env, capture_output=True, text=True, timeout=2400)
-        if r.returncode != 0 or not os.path.exists(out_path):
-            raise JobError("the editor failed: " + (r.stderr or r.stdout or "no output")[-400:])
-        data = open(out_path, "rb").read()
-        step_pics = []
-        for i in range(1, len(steps) + 1):
-            sp = f"{out_path}.s{i}.jpg"
-            if os.path.exists(sp):
-                step_pics.append(base64.b64encode(open(sp, "rb").read()).decode())
-    return {"steps": step_pics, "image_base64": base64.b64encode(data).decode(), "width": w, "height": h, "seconds": round(time.time() - t0, 1)}
+    return {"steps": [jpg(mask)], "image_base64": jpg(out), "width": out.width, "height": out.height, "info": info, "seconds": round(time.time() - t0, 1)}
 
 
 def free_volume_space():
