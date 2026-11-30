@@ -420,37 +420,40 @@ def run_adedit(inp):
     ratio = tpl.width / tpl.height
     h = int(round((1024 * 1024 / ratio) ** 0.5 / 16) * 16)
     w = int(round(h * ratio / 16) * 16)
-    images, k = [tpl], 1
-    parts = ["Picture 1 is an advertisement template. Create a new advertisement that copies picture 1 exactly: the same background colours and gradient, "
-             "the same shapes, confetti, sparkles and decorations, the same layout and composition. Make only these changes."]
+    # Several small edits in a row work much better than one big one: the model is asked for ONE change at a time.
+    steps = [{"with": [], "prompt": "Remove all text, numbers, letters and logos from this advertisement. Keep everything else in the picture exactly the same: the background, the shapes, the confetti, the people and the products."}]
     if person is not None:
-        k += 1
-        images.append(person)
-        parts.append(f"Replace the person in picture 1 with the person from picture {k}, at the same size and place, in the same style as the original (cut out, with the same backing shape if there is one).")
+        steps.append({"with": ["person"], "prompt": "Replace the main person in picture 1 with the people shown in picture 2. Keep their faces, hair and clothes from picture 2, and put them at the same position and size as the original person. Keep everything else in picture 1 exactly the same."})
     if product is not None:
-        k += 1
-        images.append(product)
-        parts.append(f"Replace the products in picture 1 with the product from picture {k}, shown nicely in the same area.")
+        steps.append({"with": ["product"], "prompt": "Replace the products standing on the surface in picture 1 with the product shown in picture 2, in the same area and at a similar size. Keep everything else in picture 1 exactly the same."})
     else:
-        parts.append("Remove the small products and leave clean background there.")
-    parts.append("Remove ALL text, numbers and logos from the advertisement and leave clean background where they were.")
+        steps.append({"with": [], "prompt": "Remove the small products from picture 1 and leave the clean background where they were. Keep everything else exactly the same."})
     with tempfile.TemporaryDirectory() as td:
-        paths = []
-        for i, im in enumerate(images):
-            pth = os.path.join(td, f"in{i}.jpg")
+        paths = {}
+        for name, im in (("template", tpl), ("person", person), ("product", product)):
+            if im is None:
+                continue
+            pth = os.path.join(td, f"{name}.jpg")
             im.thumbnail((1280, 1280))
             im.save(pth, "JPEG", quality=92)
-            paths.append(pth)
+            paths[name] = pth
         out_path = os.path.join(td, "out.jpg")
-        job = {"images": paths, "prompt": " ".join(parts), "width": w, "height": h, "steps": int(inp.get("steps") or 30), "seed": int(inp.get("seed") or 0), "out": out_path}
+        job = {"images": paths, "steps": steps, "width": w, "height": h, "steps_count": 0, "seed": int(inp.get("seed") or 0), "out": out_path}
+        job["steps"] = steps
+        job["steps_n"] = int(inp.get("steps") or 30)
         jp = os.path.join(td, "job.json")
         json.dump(job, open(jp, "w"))
         env = dict(os.environ, PYTHONPATH="/opt/edit-libs:" + os.environ.get("PYTHONPATH", ""))
-        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "edit_runner.py"), jp], env=env, capture_output=True, text=True, timeout=1500)
+        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "edit_runner.py"), jp], env=env, capture_output=True, text=True, timeout=2400)
         if r.returncode != 0 or not os.path.exists(out_path):
             raise JobError("the editor failed: " + (r.stderr or r.stdout or "no output")[-400:])
         data = open(out_path, "rb").read()
-    return {"image_base64": base64.b64encode(data).decode(), "width": w, "height": h, "seconds": round(time.time() - t0, 1)}
+        step_pics = []
+        for i in range(1, len(steps) + 1):
+            sp = f"{out_path}.s{i}.jpg"
+            if os.path.exists(sp):
+                step_pics.append(base64.b64encode(open(sp, "rb").read()).decode())
+    return {"steps": step_pics, "image_base64": base64.b64encode(data).decode(), "width": w, "height": h, "seconds": round(time.time() - t0, 1)}
 
 
 def free_volume_space():
