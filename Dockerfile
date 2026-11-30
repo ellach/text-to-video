@@ -8,7 +8,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 RUN pip install --no-cache-dir --no-deps --target /opt/edit-libs "diffusers==0.36.0"
 COPY generate_wan.py generate_image.py add_logo.py ./
 COPY logoblend ./logoblend
-COPY serverless/handler.py serverless/template_analyze.py serverless/edit_runner.py ./
+COPY serverless/handler.py serverless/template_analyze.py serverless/template_models.py serverless/edit_runner.py ./
 # Weights are NOT in the image (tens of GB). Mount a network volume with the model, or the first job downloads it.
 ENV MODEL_DIR=/runpod-volume/models/Wan2.2-TI2V-5B-Diffusers HF_HOME=/runpod-volume/hf
 CMD ["python", "-u", "handler.py"]

@@ -374,6 +374,25 @@ def run_analyze(inp):
     return out
 
 
+def run_models(inp):
+    """Task "models": the raw algorithms (see template_models.py), no rules.
+    Input: image_base64, steps (["ocr","detect","segment","segment_all"]), optional prompt, boxes, with_masks."""
+    import io
+    from PIL import Image
+    import template_models as TM
+    raw = inp.get("image_base64") or ""
+    if "," in raw[:80]:
+        raw = raw.split(",", 1)[1]
+    data = base64.b64decode(raw, validate=False)
+    if not 1000 < len(data) < 12 * 1024 * 1024:
+        raise JobError("image is missing or too large")
+    steps = inp.get("steps") or ["ocr", "detect"]
+    t0 = time.time()
+    out = TM.run(Image.open(io.BytesIO(data)).convert("RGB"), steps, prompt=inp.get("prompt") or "a person. a logo. a product.", boxes=inp.get("boxes"), with_masks=bool(inp.get("with_masks")))
+    out["seconds"] = round(time.time() - t0, 1)
+    return out
+
+
 def run_adedit(inp):
     """Task "adedit": edit a template ad so it shows the user's photos (Qwen-Image-Edit-2511, in its own process).
     Input: template_base64, optional person_base64 / product_base64.  Output: image_base64 (JPEG, same shape as the template)."""
@@ -460,6 +479,14 @@ def handler(job):
         except Exception as e:
             print("cutout failed:", repr(e), flush=True)
             return {"error": "cutout failed: " + repr(e)[:300]}
+    if isinstance(inp, dict) and inp.get("task") == "models":
+        try:
+            return run_models(inp)
+        except JobError as e:
+            return {"error": str(e)}
+        except Exception as e:
+            print("models failed:", repr(e), flush=True)
+            return {"error": "models failed: " + repr(e)[:300]}
     if isinstance(inp, dict) and inp.get("task") == "adedit":
         try:
             return run_adedit(inp)
