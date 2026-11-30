@@ -421,13 +421,11 @@ def run_adedit(inp):
     h = int(round((1024 * 1024 / ratio) ** 0.5 / 16) * 16)
     w = int(round(h * ratio / 16) * 16)
     # Several small edits in a row work much better than one big one: the model is asked for ONE change at a time.
-    steps = [{"with": [], "prompt": "Remove all text, numbers, letters and logos from this advertisement. Keep everything else in the picture exactly the same: the background, the shapes, the confetti, the people and the products."}]
-    if person is not None:
-        steps.append({"with": ["person"], "prompt": "Replace the main person in picture 1 with the people shown in picture 2. Keep their faces, hair and clothes from picture 2, and put them at the same position and size as the original person. Keep everything else in picture 1 exactly the same."})
-    if product is not None:
-        steps.append({"with": ["product"], "prompt": "Replace the products standing on the surface in picture 1 with the product shown in picture 2, in the same area and at a similar size. Keep everything else in picture 1 exactly the same."})
-    else:
-        steps.append({"with": [], "prompt": "Remove the small products from picture 1 and leave the clean background where they were. Keep everything else exactly the same."})
+    steps = [
+        {"with": [], "prompt": "Remove all text, numbers, letters and logos from this advertisement. Keep everything else in the picture exactly the same."},
+        {"with": [], "prompt": "Remove every person from this picture. Fill the place where they were with the same background that surrounds them (the same colour, glow and confetti), so it looks as if nobody was ever there. Keep everything else exactly the same."},
+        {"with": [], "prompt": "Remove every product, bottle, jar and box standing on the surface. Fill their place with the same surface and background around them, so it looks empty and clean. Keep everything else exactly the same."},
+    ]
     with tempfile.TemporaryDirectory() as td:
         paths = {}
         for name, im in (("template", tpl), ("person", person), ("product", product)):
