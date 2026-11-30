@@ -17,15 +17,13 @@ def _get_lama():
     return _lama["m"]
 
 
-def find_masks(img, prompt="a person. a logo. a product. a bottle. a jar. a box. a tube. a cosmetic product. a coin. a medal. a badge. a pen. a packet."):
-    """One boolean mask per thing to erase, plus the text boxes."""
+def find_masks(img, foreground):
+    """Text boxes (OCR, any language) and the foreground: whatever stands out from the backdrop (people, products, a coin...).
+    No list of object names: the foreground model decides what is an object and what is the backdrop."""
     import template_models as TM
-    W, H = img.size
     words = TM.ocr(img)
-    dets = [d for d in TM.detect(img, prompt, 0.25, 0.2)
-            if (d["box"][2] - d["box"][0]) * (d["box"][3] - d["box"][1]) < 0.8 * W * H]
-    masks = TM.segment(img, [d["box"] for d in dets]) if dets else []
-    return words, dets, masks
+    fg = foreground(img)
+    return words, ([fg] if fg is not None and fg.any() else [])
 
 
 def build_mask(img, words, masks, grow=0.012):
@@ -44,20 +42,20 @@ def build_mask(img, words, masks, grow=0.012):
     return m
 
 
-def clean(img, max_side=1536, passes=2):
+def clean(img, foreground, max_side=1536, passes=2):
     """Returns (clean_picture, mask_picture, info). A second pass looks again at the cleaned picture for anything left over."""
     img = img.convert("RGB")
     img.thumbnail((max_side, max_side))
     cur, total, info = img, None, {"text_boxes": 0, "objects": []}
     for _ in range(passes):
-        words, dets, masks = find_masks(cur)
-        if not words and not dets:
+        words, masks = find_masks(cur, foreground)
+        if not words and not masks:
             break
         mask = build_mask(cur, words, masks)
         total = mask if total is None else np.maximum(total, mask)
         cur = _get_lama()(cur, Image.fromarray(mask)).convert("RGB").crop((0, 0, img.width, img.height))
         info["text_boxes"] += len(words)
-        info["objects"] += [d["label"] for d in dets]
+        info["objects"] += [int(m.sum()) for m in masks]
     if total is None:
         total = np.zeros((img.height, img.width), np.uint8)
     return cur, Image.fromarray(total), info

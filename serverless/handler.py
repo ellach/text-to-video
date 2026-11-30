@@ -406,7 +406,21 @@ def run_adedit(inp):
     data = base64.b64decode(raw, validate=False)
     if not 1000 < len(data) < 8 * 1024 * 1024:
         raise JobError("template_base64 is missing or too large")
-    out, mask, info = inpaint.clean(Image.open(io.BytesIO(data)))
+    import torch
+
+    def foreground(im):
+        """BiRefNet (the same model that cuts out the user's photos): 1 where something stands out from the backdrop."""
+        model, dev = get_cutter()
+        small = np.asarray(im.resize((1024, 1024), Image.BILINEAR), dtype=np.float32) / 255.0
+        small = (small - np.array([0.485, 0.456, 0.406], dtype=np.float32)) / np.array([0.229, 0.224, 0.225], dtype=np.float32)
+        x = torch.from_numpy(small.transpose(2, 0, 1)).unsqueeze(0).to(dev)
+        if dev == "cuda":
+            x = x.half()
+        with torch.no_grad():
+            pred = model(x)[-1].sigmoid().float().cpu()[0, 0].numpy()
+        return np.asarray(Image.fromarray((pred * 255).astype(np.uint8)).resize(im.size, Image.BILINEAR)) > 100
+
+    out, mask, info = inpaint.clean(Image.open(io.BytesIO(data)), foreground)
 
     def jpg(im):
         buf = io.BytesIO()
