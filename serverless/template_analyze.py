@@ -324,6 +324,7 @@ def analyze(img):
     things = people + prods
     blocks = [b for b in blocks if not any(inside_frac(b["box"], o["box"]) > 0.5 for o in things)]
     logos = [l for l in logos if not any(inside_frac(l["box"], o["box"]) > 0.5 for o in things)]
+    blocks = [b for b in blocks if b["lh"] >= 0.02 * H]      # text smaller than this is fine print (packaging, labels), not a message
     # The brand bar: text in the bottom strip of the picture is the company's own name/logo, not a message. It becomes the logo place.
     footer = [b for b in blocks if (b["box"][1] + b["box"][3]) / 2 > 0.85 * H]
     if footer:
@@ -401,7 +402,7 @@ def analyze(img):
         if above:
             roles[id(above[0])] = "headline"          # the first message of the template
         if below:
-            roles[id(below[-1] if len(below) > 1 else below[0])] = "sub"   # the last line under the offer
+            roles[id(below[0])] = "sub"          # the line right under the offer
     for s in styled:
         role = roles.get(id(s))
         if not role:
