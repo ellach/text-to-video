@@ -47,7 +47,32 @@ def build_mask(img, words, masks, grow=0.012):
         # grow every object by a share of its own size, so halos and soft edges around big objects are erased too
         kk = max(k, int(0.06 * float(mk.sum()) ** 0.5) | 1)
         m = np.maximum(m, cv2.dilate(mk.astype(np.uint8) * 255, np.ones((kk, kk), np.uint8)))
-    return m
+    return _add_shadows(img, m)
+
+
+def _add_shadows(img, m):
+    """Objects leave soft shadows on the backdrop that no object detector marks. Next to the erased area, anything clearly darker
+    than the backdrop around it (and connected to the erased area) is a shadow: erase it too."""
+    import cv2
+    W, H = img.size
+    if not m.any():
+        return m
+    lum = cv2.cvtColor(np.asarray(img), cv2.COLOR_RGB2GRAY).astype(np.float32)
+    lum = cv2.GaussianBlur(lum, (0, 0), 2.0)
+    r = max(9, int(0.07 * max(W, H)) | 1)
+    near = cv2.dilate(m, np.ones((r, r), np.uint8)) > 0
+    far = cv2.dilate(m, np.ones((r * 2 + 1, r * 2 + 1), np.uint8)) > 0
+    ring = far & ~near
+    if ring.sum() < 100:
+        return m
+    ref = float(np.median(lum[ring]))
+    cand = (near & (m == 0) & (lum < ref - 10)).astype(np.uint8)
+    cand = cv2.morphologyEx(cand, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
+    n, lab = cv2.connectedComponents(np.maximum(cand, (m > 0).astype(np.uint8)))
+    touching = set(np.unique(lab[m > 0])) - {0}
+    shadow = np.isin(lab, list(touching)) & (m == 0)
+    shadow = cv2.dilate(shadow.astype(np.uint8) * 255, np.ones((9, 9), np.uint8))
+    return np.maximum(m, shadow)
 
 
 def _blend(orig, filled, mask):
