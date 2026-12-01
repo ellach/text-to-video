@@ -75,23 +75,51 @@ def _add_shadows(img, m):
     return np.maximum(m, shadow)
 
 
-def _blend(orig, filled, mask):
-    """Soft edge between the filled area and the untouched picture, and the picture's own grain put back into the filled area
-    (a filled area is otherwise smoother than the rest, which looks blurry)."""
+def smooth_backdrop(img, mask, margin=0.05):
+    """A smooth colour field for the erased area, made ONLY from clean pixels far from anything erased (the pixels next to an
+    object carry its shadow and edge colours, so they are not used). Works at a small size, from fine to coarse: where there are
+    no clean pixels close by, it looks further away."""
+    import cv2
+    W, H = img.size
+    sw = 128
+    sh = max(8, int(round(H * sw / W)))
+    small = cv2.resize(np.asarray(img, np.float32), (sw, sh), interpolation=cv2.INTER_AREA)
+    m = cv2.resize(mask, (sw, sh), interpolation=cv2.INTER_NEAREST) > 0
+    k = max(3, int(margin * sw) | 1)
+    bad = cv2.dilate(m.astype(np.uint8), np.ones((k, k), np.uint8)) > 0
+    w = (~bad).astype(np.float32)
+    if w.sum() < 20:                      # almost everything is erased: use whatever is not erased
+        w = (~m).astype(np.float32)
+    field = np.zeros_like(small)
+    have = np.zeros((sh, sw), bool)
+    for sigma in (2, 4, 8, 16, 32, 64):
+        num = cv2.GaussianBlur(small * w[..., None], (0, 0), sigma)
+        den = cv2.GaussianBlur(w, (0, 0), sigma)
+        ok = (den > 0.05) & ~have
+        field[ok] = num[ok] / den[ok][:, None]
+        have |= ok
+    if not have.all():
+        field[~have] = small[w > 0].mean(0) if (w > 0).any() else 128
+    field = cv2.GaussianBlur(field, (0, 0), 2)
+    return cv2.resize(field, (W, H), interpolation=cv2.INTER_CUBIC)
+
+
+def _blend(orig, field, mask):
+    """The smooth backdrop goes into the erased area with a soft edge, with the picture's own grain added so it does not look flat."""
     import cv2
     o = np.asarray(orig, np.float32)
-    f = np.asarray(filled, np.float32)
     keep = mask == 0
     gray = cv2.cvtColor(np.asarray(orig), cv2.COLOR_RGB2GRAY).astype(np.float32)
     hf = gray - cv2.GaussianBlur(gray, (0, 0), 1.5)
     sigma = float(hf[keep].std()) if keep.sum() > 100 else 0.0
-    f = f + np.random.default_rng(0).normal(0, min(sigma, 6.0), f.shape[:2])[..., None]
-    soft = cv2.GaussianBlur(mask.astype(np.float32) / 255.0, (0, 0), 3.0)[..., None]
+    f = field + np.random.default_rng(0).normal(0, min(sigma, 5.0), field.shape[:2])[..., None]
+    soft = cv2.GaussianBlur(mask.astype(np.float32) / 255.0, (0, 0), 4.0)[..., None]
     return Image.fromarray(np.clip(o * (1 - soft) + f * soft, 0, 255).astype(np.uint8))
 
 
-def clean(img, foreground, max_side=1536, passes=3):
-    """Returns (clean_picture, mask_picture, info). A second pass looks again at the cleaned picture for anything left over."""
+def clean(img, foreground, max_side=1536, passes=2):
+    """Returns (clean_picture, mask_picture, info). Text, logos and objects are erased and replaced by a smooth backdrop;
+    a second pass looks again at the cleaned picture for anything left over."""
     img = img.convert("RGB")
     img.thumbnail((max_side, max_side))
     cur, total, info = img, None, {"text_boxes": 0, "objects": []}
@@ -101,8 +129,7 @@ def clean(img, foreground, max_side=1536, passes=3):
             break
         mask = build_mask(cur, words, masks)
         total = mask if total is None else np.maximum(total, mask)
-        filled = _get_lama()(cur, Image.fromarray(mask)).convert("RGB").crop((0, 0, img.width, img.height))
-        cur = _blend(cur, filled, mask)
+        cur = _blend(cur, smooth_backdrop(cur, mask), mask)
         info["text_boxes"] += len(words)
         info["objects"] += [int(m.sum()) for m in masks]
     if total is None:
