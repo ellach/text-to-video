@@ -180,25 +180,69 @@ def _blend(orig, field, mask, grain=True):
     gray = cv2.cvtColor(np.asarray(orig), cv2.COLOR_RGB2GRAY).astype(np.float32)
     hf = gray - cv2.GaussianBlur(gray, (0, 0), 1.5)
     sigma = float(hf[keep].std()) if keep.sum() > 100 else 0.0
+    field = np.asarray(field, np.float32)
     f = field + (np.random.default_rng(0).normal(0, min(sigma, 5.0), field.shape[:2])[..., None] if grain else 0)
     soft = cv2.GaussianBlur(mask.astype(np.float32) / 255.0, (0, 0), 4.0)[..., None]
     return Image.fromarray(np.clip(o * (1 - soft) + f * soft, 0, 255).astype(np.uint8))
 
 
-def clean(img, foreground, max_side=1536, passes=2):
-    """Returns (clean_picture, mask_picture, info). Text, logos and objects are erased and replaced by a smooth backdrop;
-    a second pass looks again at the cleaned picture for anything left over."""
+_sdxl = {}
+SDXL_ID = os.environ.get("INPAINT_MODEL", "diffusers/stable-diffusion-xl-1.0-inpainting-0.1")
+PROMPT = "empty clean background with soft bokeh lights, glow and small confetti, seamless, same colours as the surroundings"
+NEGATIVE = "people, person, face, hands, products, bottles, jars, boxes, objects, text, letters, numbers, logo, watermark, frame, border"
+
+
+def _get_sdxl():
+    if "p" not in _sdxl:
+        import torch
+        from diffusers import AutoPipelineForInpainting
+        try:
+            pipe = AutoPipelineForInpainting.from_pretrained(SDXL_ID, torch_dtype=torch.float16, variant="fp16")
+        except Exception:
+            pipe = AutoPipelineForInpainting.from_pretrained(SDXL_ID, torch_dtype=torch.float16)
+        pipe.enable_model_cpu_offload()
+        _sdxl["p"] = pipe
+    return _sdxl["p"]
+
+
+def sdxl_fill(img, mask):
+    """SDXL inpainting: paints new background (bokeh, confetti) inside the mask. The caller pastes the original back outside it."""
+    W, H = img.size
+    k = 1024 / max(W, H)
+    w, h = max(64, int(round(W * k / 8)) * 8), max(64, int(round(H * k / 8)) * 8)
+    pipe = _get_sdxl()
+    out = pipe(prompt=PROMPT, negative_prompt=NEGATIVE, image=img.resize((w, h), Image.LANCZOS),
+               mask_image=Image.fromarray(mask).resize((w, h), Image.NEAREST), width=w, height=h,
+               strength=0.99, guidance_scale=7.0, num_inference_steps=30).images[0]
+    return out.resize((W, H), Image.LANCZOS)
+
+
+def lama_fill(img, mask):
+    return _get_lama()(img, Image.fromarray(mask)).convert("RGB").crop((0, 0, img.width, img.height))
+
+
+def clean(img, foreground, max_side=1536, passes=2, filler="sdxl"):
+    """Returns (clean_picture, mask_picture, info). Text, logos and objects are erased and filled by an inpainting model;
+    everything outside the erased area stays exactly as it was. A second pass looks again for anything left over."""
     img = img.convert("RGB")
     img.thumbnail((max_side, max_side))
-    cur, total, info = img, None, {"text_boxes": 0, "objects": []}
+    cur, total, info = img, None, {"text_boxes": 0, "objects": [], "filler": filler}
     for _ in range(passes):
         words, masks = find_masks(cur, foreground)
         if not words and not masks:
             break
         mask = build_mask(cur, words, masks)
         total = mask if total is None else np.maximum(total, mask)
-        patched = patch_fill(cur, mask)
-        cur = _blend(cur, patched, mask, grain=False)
+        filled = None
+        if filler == "sdxl":
+            try:
+                filled = sdxl_fill(cur, mask)
+            except Exception as e:                      # fall back to LaMa instead of failing the ad
+                print("sdxl inpaint failed, using LaMa:", repr(e)[:300], flush=True)
+                info["filler"] = "lama (sdxl failed)"
+        if filled is None:
+            filled = lama_fill(cur, mask)
+        cur = _blend(cur, filled, mask, grain=True)
         info["text_boxes"] += len(words)
         info["objects"] += [int(m.sum()) for m in masks]
     if total is None:
