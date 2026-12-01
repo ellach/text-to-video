@@ -23,7 +23,15 @@ def find_masks(img, foreground):
     import template_models as TM
     words = TM.ocr(img)
     fg = foreground(img)
-    return words, ([fg] if fg is not None and fg.any() else [])
+    masks = [fg] if fg is not None and fg.any() else []
+    # logos and brand marks are flat graphics, so the foreground model often misses them: ask the detector for them by name
+    for d in TM.detect(img, "a logo. a watermark. a brand mark.", 0.25, 0.2):
+        x0, y0, x1, y1 = [int(v) for v in d["box"]]
+        if (x1 - x0) * (y1 - y0) < 0.25 * img.width * img.height:
+            m = np.zeros((img.height, img.width), bool)
+            m[max(0, y0):y1, max(0, x0):x1] = True
+            masks.append(m)
+    return words, masks
 
 
 def build_mask(img, words, masks, grow=0.012):
@@ -37,9 +45,24 @@ def build_mask(img, words, masks, grow=0.012):
     m = cv2.dilate(m, np.ones((k, k), np.uint8))
     for mk in masks:
         # grow every object by a share of its own size, so halos and soft edges around big objects are erased too
-        kk = max(k, int(0.10 * float(mk.sum()) ** 0.5) | 1)
+        kk = max(k, int(0.06 * float(mk.sum()) ** 0.5) | 1)
         m = np.maximum(m, cv2.dilate(mk.astype(np.uint8) * 255, np.ones((kk, kk), np.uint8)))
     return m
+
+
+def _blend(orig, filled, mask):
+    """Soft edge between the filled area and the untouched picture, and the picture's own grain put back into the filled area
+    (a filled area is otherwise smoother than the rest, which looks blurry)."""
+    import cv2
+    o = np.asarray(orig, np.float32)
+    f = np.asarray(filled, np.float32)
+    keep = mask == 0
+    gray = cv2.cvtColor(np.asarray(orig), cv2.COLOR_RGB2GRAY).astype(np.float32)
+    hf = gray - cv2.GaussianBlur(gray, (0, 0), 1.5)
+    sigma = float(hf[keep].std()) if keep.sum() > 100 else 0.0
+    f = f + np.random.default_rng(0).normal(0, min(sigma, 6.0), f.shape[:2])[..., None]
+    soft = cv2.GaussianBlur(mask.astype(np.float32) / 255.0, (0, 0), 3.0)[..., None]
+    return Image.fromarray(np.clip(o * (1 - soft) + f * soft, 0, 255).astype(np.uint8))
 
 
 def clean(img, foreground, max_side=1536, passes=2):
@@ -53,7 +76,8 @@ def clean(img, foreground, max_side=1536, passes=2):
             break
         mask = build_mask(cur, words, masks)
         total = mask if total is None else np.maximum(total, mask)
-        cur = _get_lama()(cur, Image.fromarray(mask)).convert("RGB").crop((0, 0, img.width, img.height))
+        filled = _get_lama()(cur, Image.fromarray(mask)).convert("RGB").crop((0, 0, img.width, img.height))
+        cur = _blend(cur, filled, mask)
         info["text_boxes"] += len(words)
         info["objects"] += [int(m.sum()) for m in masks]
     if total is None:
