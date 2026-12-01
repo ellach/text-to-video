@@ -107,57 +107,68 @@ def smooth_backdrop(img, mask, margin=0.05):
 def patch_fill(img, mask, tile_frac=0.14, margin=0.02):
     """Fill the erased area with real pieces of the template itself: for every tile of the erased area, find the clean piece of the
     picture (no object, no text) whose surroundings look most like the surroundings of the hole, and copy it in (colour-matched).
-    This keeps the template's own look, confetti and bokeh included. Returns the picture, or None if there was nothing clean to copy."""
+    This keeps the template's own look, confetti and bokeh included. A tile with no clean piece to copy is first tried smaller,
+    then gets the smooth backdrop, so an object is never left in the picture."""
     import cv2
     a = np.asarray(img, np.float32).copy()
     H, W = a.shape[:2]
-    T = max(48, int(tile_frac * max(W, H)))
-    r = max(10, T // 5)
+    field = smooth_backdrop(img, mask)
+    a[mask > 0] = field[mask > 0]                      # the safe default everywhere in the erased area
+    T0 = max(48, int(tile_frac * max(W, H)))
     km = max(3, int(margin * max(W, H)) | 1)
     clean = cv2.dilate((mask > 0).astype(np.uint8), np.ones((km, km), np.uint8)) == 0      # pieces we may copy from
-    if clean.sum() < T * T:
-        return None
+    orig = np.asarray(img, np.float32)
+    if clean.sum() < 48 * 48:
+        return a
     integ = cv2.integral(clean.astype(np.uint8))
+
     def all_clean(y, x, h, w):
         return integ[y + h, x + w] - integ[y, x + w] - integ[y + h, x] + integ[y, x] == h * w
+
     known = (mask == 0)
-    ys, xs = np.where(mask > 0)
-    if len(ys) == 0:
-        return a
-    stride = max(8, T // 6)
-    for ty in range(int(ys.min()) // T * T, int(ys.max()) + 1, T):
-        for tx in range(int(xs.min()) // T * T, int(xs.max()) + 1, T):
-            y0, x0, y1, x1 = max(0, ty), max(0, tx), min(H, ty + T), min(W, tx + T)
-            hole = ~known[y0:y1, x0:x1]
-            if not hole.any():
-                continue
-            h, w = y1 - y0, x1 - x0
-            ey0, ex0, ey1, ex1 = max(0, y0 - r), max(0, x0 - r), min(H, y1 + r), min(W, x1 + r)
-            ctx_known = known[ey0:ey1, ex0:ex1].copy()
-            ctx_known[y0 - ey0:y1 - ey0, x0 - ex0:x1 - ex0] &= ~hole           # the hole itself is not context
-            ctx_known[y0 - ey0:y1 - ey0, x0 - ex0:x1 - ex0] = False
-            if ctx_known.sum() < 50:
-                continue
+
+    def fill(y0, x0, y1, x1, T):
+        hole = ~known[y0:y1, x0:x1]
+        if not hole.any():
+            return
+        h, w = y1 - y0, x1 - x0
+        r = max(8, T // 5)
+        ey0, ex0, ey1, ex1 = max(0, y0 - r), max(0, x0 - r), min(H, y1 + r), min(W, x1 + r)
+        ctx_known = known[ey0:ey1, ex0:ex1].copy()
+        ctx_known[y0 - ey0:y1 - ey0, x0 - ex0:x1 - ex0] = False
+        best, best_c = None, 1e18
+        if ctx_known.sum() >= 50:
             ctx = a[ey0:ey1, ex0:ex1]
-            best, best_c = None, 1e18
+            stride = max(6, T // 6)
             for sy in range(0, H - (ey1 - ey0) + 1, stride):
                 for sx in range(0, W - (ex1 - ex0) + 1, stride):
-                    # the copied tile (inside the window) must be clean
                     if not all_clean(sy + (y0 - ey0), sx + (x0 - ex0), h, w):
                         continue
                     cand = a[sy:sy + (ey1 - ey0), sx:sx + (ex1 - ex0)]
                     c = np.abs(cand[ctx_known] - ctx[ctx_known]).mean()
                     if c < best_c:
                         best, best_c = (sy, sx), c
-            if best is None:
-                continue
-            sy, sx = best
-            src = a[sy:sy + (ey1 - ey0), sx:sx + (ex1 - ex0)]
-            shift = (ctx[ctx_known] - src[ctx_known]).mean(0)                  # match the colour at the seam
-            tile = src[y0 - ey0:y1 - ey0, x0 - ex0:x1 - ex0] + np.clip(shift, -25, 25)
-            sub = a[y0:y1, x0:x1]
-            sub[hole] = tile[hole]
-            known[y0:y1, x0:x1] |= hole
+        if best is None:
+            if T > 48 and min(h, w) > 48:                       # try again with four smaller tiles
+                my, mx = (y0 + y1) // 2, (x0 + x1) // 2
+                for (a0, b0, a1, b1) in ((y0, x0, my, mx), (y0, mx, my, x1), (my, x0, y1, mx), (my, mx, y1, x1)):
+                    fill(a0, b0, a1, b1, T // 2)
+            return                                                # else: the smooth backdrop stays
+        sy, sx = best
+        src = a[sy:sy + (ey1 - ey0), sx:sx + (ex1 - ex0)]
+        ctx = a[ey0:ey1, ex0:ex1]
+        shift = (ctx[ctx_known] - src[ctx_known]).mean(0)         # match the colour at the seam
+        tile = src[y0 - ey0:y1 - ey0, x0 - ex0:x1 - ex0] + np.clip(shift, -25, 25)
+        sub = a[y0:y1, x0:x1]
+        sub[hole] = tile[hole]
+        known[y0:y1, x0:x1] |= hole
+
+    ys, xs = np.where(mask > 0)
+    if len(ys) == 0:
+        return a
+    for ty in range(int(ys.min()) // T0 * T0, int(ys.max()) + 1, T0):
+        for tx in range(int(xs.min()) // T0 * T0, int(xs.max()) + 1, T0):
+            fill(max(0, ty), max(0, tx), min(H, ty + T0), min(W, tx + T0), T0)
     return a
 
 
@@ -187,7 +198,7 @@ def clean(img, foreground, max_side=1536, passes=2):
         mask = build_mask(cur, words, masks)
         total = mask if total is None else np.maximum(total, mask)
         patched = patch_fill(cur, mask)
-        cur = _blend(cur, patched if patched is not None else smooth_backdrop(cur, mask), mask, grain=patched is None)
+        cur = _blend(cur, patched, mask, grain=False)
         info["text_boxes"] += len(words)
         info["objects"] += [int(m.sum()) for m in masks]
     if total is None:
