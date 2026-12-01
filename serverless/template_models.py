@@ -10,12 +10,13 @@ No rules, no roles, no filtering, no layouts: what to do with the results is up 
 Models: EasyOCR (Apache-2.0), Tesseract (Apache-2.0), IDEA-Research/grounding-dino-base (Apache-2.0),
         facebook/sam-vit-base (Apache-2.0).  Surya OCR is NOT used: GPL code and non-commercial weights.
 """
+import os
 import base64
 import io
 
 import numpy as np
 
-OCR_LANGS = "heb+eng"                      # Tesseract language codes
+OCR_LANGS = os.environ.get("OCR_LANGS", "heb+eng")                      # Tesseract language codes
 DINO_ID = "IDEA-Research/grounding-dino-base"
 SAM_ID = "facebook/sam-vit-base"
 _models = {}
@@ -58,8 +59,10 @@ def mask_png(mask):
 
 def ocr(img):
     """[{box:[x0,y0,x1,y1], text}] in pixels. Boxes come from the detector, text from Tesseract run on each box."""
-    import pytesseract
     from PIL import Image
+    read = os.environ.get("READ_TEXT") == "1"      # off by default: boxes work for every script, reading needs a language list
+    if read:
+        import pytesseract
     rgb = np.asarray(img.convert("RGB"))
     H, W = rgb.shape[:2]
     horizontal, free = _easyocr().detect(rgb)
@@ -72,7 +75,7 @@ def ocr(img):
         x0, y0, x1, y1 = max(0, int(x0)), max(0, int(y0)), min(W, int(x1)), min(H, int(y1))
         if x1 <= x0 or y1 <= y0:
             continue
-        text = pytesseract.image_to_string(Image.fromarray(rgb[y0:y1, x0:x1]), lang=OCR_LANGS, config="--psm 7").strip()
+        text = pytesseract.image_to_string(Image.fromarray(rgb[y0:y1, x0:x1]), lang=OCR_LANGS, config="--psm 7").strip() if read else ""
         out.append({"box": [x0, y0, x1, y1], "text": text})
     return out
 

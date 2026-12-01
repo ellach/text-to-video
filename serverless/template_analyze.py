@@ -12,6 +12,7 @@ Models (all open, run here on the GPU):
   Segmentation   SAM (HF transformers)            exact shape of each box + automatic masks for shapes & decorations
 Colours, gradients, text colour, alignment and roles are computed from pixels with numpy / OpenCV.
 """
+import os
 import base64
 import io
 
@@ -115,7 +116,10 @@ def crop_png(rgb, mask, box, flat=False, max_side=384, color=None):
 
 # ------------------------------------------------------------------ 1. text
 def read_line_text(rgb, box):
-    """The words inside a box, with Tesseract (Hebrew + English). Empty if Tesseract is not installed or finds nothing."""
+    """The words inside a box. Reading is OFF by default: the ad only needs WHERE text is (the detector works for every script),
+    never what it says, so no language is excluded. Set READ_TEXT=1 to read it with Tesseract (OCR_LANGS, default Hebrew + English)."""
+    if os.environ.get("READ_TEXT") != "1":
+        return ""
     try:
         import pytesseract
         from PIL import Image
@@ -123,7 +127,7 @@ def read_line_text(rgb, box):
         H, W = rgb.shape[:2]
         pad = 4
         crop = Image.fromarray(rgb[max(0, y0 - pad):min(H, y1 + pad), max(0, x0 - pad):min(W, x1 + pad)])
-        return pytesseract.image_to_string(crop, lang="heb+eng", config="--psm 7").strip()
+        return pytesseract.image_to_string(crop, lang=os.environ.get("OCR_LANGS", "heb+eng"), config="--psm 7").strip()
     except Exception as e:
         print("tesseract unavailable:", repr(e)[:120], flush=True)
         return ""
