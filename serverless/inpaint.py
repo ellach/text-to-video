@@ -182,14 +182,14 @@ def _blend(orig, field, mask, grain=True):
     sigma = float(hf[keep].std()) if keep.sum() > 100 else 0.0
     field = np.asarray(field, np.float32)
     f = field + (np.random.default_rng(0).normal(0, min(sigma, 5.0), field.shape[:2])[..., None] if grain else 0)
-    soft = cv2.GaussianBlur(mask.astype(np.float32) / 255.0, (0, 0), 4.0)[..., None]
+    soft = cv2.GaussianBlur(mask.astype(np.float32) / 255.0, (0, 0), 8.0)[..., None]
     return Image.fromarray(np.clip(o * (1 - soft) + f * soft, 0, 255).astype(np.uint8))
 
 
 _sdxl = {}
 SDXL_ID = os.environ.get("INPAINT_MODEL", "diffusers/stable-diffusion-xl-1.0-inpainting-0.1")
-PROMPT = "empty clean background with soft bokeh lights, glow and small confetti, seamless, same colours as the surroundings"
-NEGATIVE = "people, person, face, hands, products, bottles, jars, boxes, objects, text, letters, numbers, logo, watermark, frame, border"
+PROMPT = "soft out-of-focus background in the same colours as the surroundings, a few small faint bokeh lights and tiny confetti, subtle, seamless"
+NEGATIVE = "people, person, face, hands, products, bottles, jars, boxes, objects, balloons, large bright circles, big white blobs, pink, flares, text, letters, numbers, logo, watermark, frame, border, rectangles, patches, many dots"
 
 
 def _get_sdxl():
@@ -213,7 +213,7 @@ def sdxl_fill(img, mask):
     pipe = _get_sdxl()
     out = pipe(prompt=PROMPT, negative_prompt=NEGATIVE, image=img.resize((w, h), Image.LANCZOS),
                mask_image=Image.fromarray(mask).resize((w, h), Image.NEAREST), width=w, height=h,
-               strength=0.99, guidance_scale=7.0, num_inference_steps=30).images[0]
+               strength=0.65, guidance_scale=6.0, num_inference_steps=30).images[0]
     return out.resize((W, H), Image.LANCZOS)
 
 
@@ -236,7 +236,9 @@ def clean(img, foreground, max_side=1536, passes=2, filler="sdxl"):
         filled = None
         if filler == "sdxl":
             try:
-                filled = sdxl_fill(cur, mask)
+                # start from the stain-free smooth backdrop, so the model only adds a little texture and cannot invent big things
+                base = _blend(cur, smooth_backdrop(cur, mask), mask, grain=False)
+                filled = sdxl_fill(base, mask)
             except Exception as e:                      # fall back to LaMa instead of failing the ad
                 print("sdxl inpaint failed, using LaMa:", repr(e)[:300], flush=True)
                 info["filler"] = "lama (sdxl failed)"
