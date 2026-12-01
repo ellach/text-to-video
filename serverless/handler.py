@@ -418,7 +418,7 @@ def run_adedit(inp):
             x = x.half()
         with torch.no_grad():
             pred = model(x)[-1].sigmoid().float().cpu()[0, 0].numpy()
-        return np.asarray(Image.fromarray((pred * 255).astype(np.uint8)).resize(im.size, Image.BILINEAR)) > 100
+        return np.asarray(Image.fromarray((pred * 255).astype(np.uint8)).resize(im.size, Image.BILINEAR)) > 50
 
     out, mask, info = inpaint.clean(Image.open(io.BytesIO(data)), foreground)
 

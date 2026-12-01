@@ -65,7 +65,7 @@ def _blend(orig, filled, mask):
     return Image.fromarray(np.clip(o * (1 - soft) + f * soft, 0, 255).astype(np.uint8))
 
 
-def clean(img, foreground, max_side=1536, passes=2):
+def clean(img, foreground, max_side=1536, passes=3):
     """Returns (clean_picture, mask_picture, info). A second pass looks again at the cleaned picture for anything left over."""
     img = img.convert("RGB")
     img.thumbnail((max_side, max_side))
