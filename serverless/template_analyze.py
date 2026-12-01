@@ -314,6 +314,15 @@ def analyze(img):
     objs = detect(img)
     logos = [o for o in objs if o["kind"] == "logo"]
     blocks = [b for b in blocks if not any(inside_frac(b["box"], l["box"]) > 0.6 for l in logos)]   # words inside a logo are the logo
+    # The brand bar: text in the bottom strip of the picture is the company's own name/logo, not a message. It becomes the logo place.
+    footer = [b for b in blocks if (b["box"][1] + b["box"][3]) / 2 > 0.85 * H]
+    if footer:
+        blocks = [b for b in blocks if b not in footer]
+        logos = [l for l in logos if (l["box"][1] + l["box"][3]) / 2 <= 0.85 * H] + [{"kind": "logo", "score": 1.0, "box": [
+            min([b["box"][0] for b in footer] + [l["box"][0] for l in logos if (l["box"][1] + l["box"][3]) / 2 > 0.85 * H]),
+            min([b["box"][1] for b in footer] + [l["box"][1] for l in logos if (l["box"][1] + l["box"][3]) / 2 > 0.85 * H]),
+            max([b["box"][2] for b in footer] + [l["box"][2] for l in logos if (l["box"][1] + l["box"][3]) / 2 > 0.85 * H]),
+            max([b["box"][3] for b in footer] + [l["box"][3] for l in logos if (l["box"][1] + l["box"][3]) / 2 > 0.85 * H])]}]
     people = sorted([o for o in objs if o["kind"] == "person"], key=lambda o: -((o["box"][2] - o["box"][0]) * (o["box"][3] - o["box"][1])))[:1]
     prods = [o for o in objs if o["kind"] == "product"]
 
@@ -377,12 +386,12 @@ def analyze(img):
     if styled:
         offer = max(styled, key=lambda s: s["lh"])
         roles[id(offer)] = "offer"
-        for s in sorted(styled, key=lambda s: -s["lh"]):
-            if id(s) in roles:
-                continue
-            r = "headline" if s["cy"] < offer["cy"] else "sub"
-            if r not in roles.values():
-                roles[id(s)] = r
+        above = sorted([s for s in styled if s["cy"] < offer["cy"]], key=lambda s: s["cy"])
+        below = sorted([s for s in styled if s["cy"] > offer["cy"]], key=lambda s: s["cy"])
+        if above:
+            roles[id(above[0])] = "headline"          # the first message of the template
+        if below:
+            roles[id(below[-1] if len(below) > 1 else below[0])] = "sub"   # the last line under the offer
     for s in styled:
         role = roles.get(id(s))
         if not role:
