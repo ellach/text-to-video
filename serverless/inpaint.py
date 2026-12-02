@@ -255,6 +255,10 @@ def clean(img, foreground, max_side=1536, passes=2, filler="sdxl"):
                 # start from the stain-free smooth backdrop, so the model only adds a little texture and cannot invent big things
                 base = _blend(cur, smooth_backdrop(cur, mask), mask, grain=False)
                 filled = sdxl_fill(base, mask)
+                # the model may add a little texture, never big bright or dark patches: keep it close to the smooth backdrop
+                sm = np.asarray(smooth_backdrop(cur, mask), np.float32)
+                fl = np.asarray(filled, np.float32)
+                filled = np.clip(sm + np.clip(fl - sm, -36, 36), 0, 255).astype(np.uint8)
             except Exception as e:                      # fall back to LaMa instead of failing the ad
                 print("sdxl inpaint failed, using LaMa:", repr(e)[:300], flush=True)
                 info["filler"] = "lama (sdxl failed)"
