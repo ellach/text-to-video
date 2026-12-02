@@ -465,15 +465,26 @@ def analyze(img):
             continue
         cx, cy = (bx0 + bx1) / 2 / W, (by0 + by1) / 2 / H
         if (bx1 - bx0) < 0.34 * W and (by1 - by0) < 0.1 * H and (cy < 0.14 or cy > 0.9) and (cx < 0.3 or cx > 0.7):
-            logos.append({"kind": "logo", "score": 1.0, "box": [bx0, by0, bx1, by1]})
-            blocks.remove(b)
+            if (bx1 - bx0) > 1.8 * (by1 - by0):
+                # an emblem with its word beside it: the emblem is the logo place; the word stays a text place of its own
+                cut = bx0 + (bx1 - bx0) * 0.52 if cx < 0.5 else bx0 + (bx1 - bx0) * 0.48
+                lg_box = [bx0, by0, cut, by1] if cx < 0.5 else [cut, by0, bx1, by1]
+                tx_box = [cut, by0, bx1, by1] if cx < 0.5 else [bx0, by0, cut, by1]
+                logos.append({"kind": "logo", "score": 1.0, "box": lg_box})
+                b["box"] = tx_box
+                b["lines"] = b["lines"][-1:] if len(b["lines"]) > 1 else b["lines"]
+                b["lh"] = float(tx_box[3] - tx_box[1]) * 0.6
+                b["keep"] = True
+            else:
+                logos.append({"kind": "logo", "score": 1.0, "box": [bx0, by0, bx1, by1]})
+                blocks.remove(b)
     # a logo with a word next to it (an emblem + "Card", "x Partner") is one lockup: the word belongs to the logo, not to the texts
     for l in logos:
         for _ in range(2):
             lx0, ly0, lx1, ly1 = l["box"]
             lhh = ly1 - ly0
             for b in list(blocks):
-                if b in plated:
+                if b in plated or b.get("keep"):
                     continue
                 bx0, by0, bx1, by1 = b["box"]
                 vov = min(ly1, by1) - max(ly0, by0)
