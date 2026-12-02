@@ -326,12 +326,17 @@ def find_plate(rgb, box):
         m[max(0, y0 - b):min(H, y1 + b), max(0, x0 - b):min(W, x1 + b)] = True
         m[max(0, y0 - a):min(H, y1 + a), max(0, x0 - a):min(W, x1 + a)] = False
         return m
-    inner, outer = rgb[band(1, p1)], rgb[band(p2, p3)]
-    if len(inner) < 50 or len(outer) < 50:
+    outer = rgb[band(p2, p3)]
+    inside = rgb[max(0, y0):y1, max(0, x0):x1].reshape(-1, 3)
+    if len(inside) < 50 or len(outer) < 50:
         return None
-    ci, co = np.median(inner, axis=0), np.median(outer, axis=0)
-    flat = float((np.abs(inner.astype(int) - ci).sum(axis=1) < 60).mean())
-    if flat < 0.5 or float(np.abs(ci - co).sum()) < 90:
+    # the colour that fills most of the text box (the letters are thin) vs the colour around it
+    q = (inside // 24).astype(int)
+    keys, counts = np.unique(q[:, 0] * 10000 + q[:, 1] * 100 + q[:, 2], return_counts=True)
+    ci = np.median(inside[(q[:, 0] * 10000 + q[:, 1] * 100 + q[:, 2]) == keys[np.argmax(counts)]], axis=0)
+    co = np.median(outer, axis=0)
+    flat = float((np.abs(inside.astype(int) - ci).sum(axis=1) < 60).mean())
+    if flat < 0.4 or float(np.abs(ci - co).sum()) < 90:
         return None
     near = (np.abs(rgb.astype(int) - ci).sum(axis=2) < 60)
     near[y0:y1, x0:x1] = True
@@ -342,10 +347,12 @@ def find_plate(rgb, box):
     w, h = bx1 - bx0, by1 - by0
     if w * h > 0.45 * W * H or w > 4 * (x1 - x0) + 40 or h > 4 * lh + 40 or w * h < (x1 - x0) * (y1 - y0):
         return None
-    top = comp[by0 + 1, bx0:bx1]
-    r = int(np.argmax(top)) if top.any() else 0           # empty pixels at the start of the top row = the corner roundness
+    sub = comp[by0:by1, bx0:bx1]
+    m = max(2, int(min(w, h) / 2))
+    miss = [float((~sub[:m, :m]).sum()), float((~sub[:m, -m:]).sum()), float((~sub[-m:, :m]).sum()), float((~sub[-m:, -m:]).sum())]
+    r = float(np.sqrt(np.mean(miss) / (1 - np.pi / 4)))            # the empty corner area of a rounded rectangle is (1 - pi/4) * r^2
     return {"x": round(bx0 / W, 4), "y": round(by0 / H, 4), "w": round(w / W, 4), "h": round(h / H, 4), "color": hexc(ci),
-            "radius": round(min(0.3, r / max(1, min(w, h))), 3)}
+            "radius": round(min(0.45, r / max(1, min(w, h))), 3)}
 
 
 def analyze(img):
@@ -432,7 +439,7 @@ def analyze(img):
     if logos:
         low = [o for o in logos if (o["box"][1] + o["box"][3]) / 2 > 0.8 * H]      # a brand bar at the bottom wins over a mark elsewhere
         big = max(low or logos, key=lambda o: (o["box"][2] - o["box"][0]) * (o["box"][3] - o["box"][1]))
-        layers.append(box_layer("logo", big, align="center"))        # your one logo goes where the template's main logo is
+        layers.append(box_layer("logo", big, align="center", plate=find_plate(rgb, big["box"])))   # a sticker/box the template logo sits on        # your one logo goes where the template's main logo is
 
     # text: colour, alignment and size from the pixels; the biggest block is the offer, the ones above it the headline, below it the line under
     styled = []
