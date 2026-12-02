@@ -331,7 +331,7 @@ def find_plate(rgb, box):
         return None
     ci, co = np.median(inner, axis=0), np.median(outer, axis=0)
     flat = float((np.abs(inner.astype(int) - ci).sum(axis=1) < 60).mean())
-    if flat < 0.8 or float(np.abs(ci - co).sum()) < 90:
+    if flat < 0.5 or float(np.abs(ci - co).sum()) < 90:
         return None
     near = (np.abs(rgb.astype(int) - ci).sum(axis=2) < 60)
     near[y0:y1, x0:x1] = True
@@ -345,7 +345,7 @@ def find_plate(rgb, box):
     top = comp[by0 + 1, bx0:bx1]
     r = int(np.argmax(top)) if top.any() else 0           # empty pixels at the start of the top row = the corner roundness
     return {"x": round(bx0 / W, 4), "y": round(by0 / H, 4), "w": round(w / W, 4), "h": round(h / H, 4), "color": hexc(ci),
-            "radius": round(min(0.5, r / max(1, min(w, h))), 3)}
+            "radius": round(min(0.3, r / max(1, min(w, h))), 3)}
 
 
 def analyze(img):
