@@ -306,7 +306,7 @@ def debug_picture(rgb, layers, raw=(), raw_logos=()):
             q = l["plate"]
             cv2.rectangle(img, (int(q["x"] * W), int(q["y"] * H)), (int((q["x"] + q["w"]) * W), int((q["y"] + q["h"]) * H)), (0, 200, 0), 3)
         kind = l.get("kind") if l["type"] == "decor" else l["type"]
-        name = l.get("role") if l["type"] == "text" else (l.get("frame") and f"person ({l['frame']})") if l["type"] == "person" else kind
+        name = (f"text {l.get('slot')}" if l.get("slot") is not None else l.get("role")) if l["type"] == "text" else (l.get("frame") and f"person ({l['frame']})") if l["type"] == "person" else kind
         c = col.get(kind, (255, 255, 255))
         x0, y0, x1, y1 = int(l["x"] * W), int(l["y"] * H), int((l["x"] + l["w"]) * W), int((l["y"] + l["h"]) * H)
         cv2.rectangle(img, (x0, y0), (x1, y1), c, 3 if kind != "decoration" else 1)
@@ -373,6 +373,22 @@ def find_plate(rgb, box, limit=True):
             "radius": round(min(0.25, 0.6 * r / max(1, min(w, h))), 3), "rotation": round(float(ang), 1)}
 
 
+def text_thumb(rgb, box, max_w=240):
+    """A small JPEG of a text block's original words (a hint for the user: which slot is this)."""
+    import cv2
+    H, W = rgb.shape[:2]
+    x0, y0, x1, y1 = [int(v) for v in box]
+    pad = max(4, int((y1 - y0) * 0.2))
+    crop = rgb[max(0, y0 - pad):min(H, y1 + pad), max(0, x0 - pad):min(W, x1 + pad)]
+    if crop.size == 0:
+        return None
+    k = min(1.0, max_w / crop.shape[1])
+    if k < 1:
+        crop = cv2.resize(crop, (max(1, int(crop.shape[1] * k)), max(1, int(crop.shape[0] * k))), interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", cv2.cvtColor(crop, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 70])
+    return "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode() if ok else None
+
+
 def analyze(img):
     """Only what the models find, with no sorting rules: text boxes (OCR detector), the person, products and logos
     (Grounding DINO), the person's exact outline (SAM) and the background colours (pixels no box covers)."""
@@ -405,20 +421,6 @@ def analyze(img):
     blocks = [b for b in blocks if not any(inside_frac(b["box"], o["box"]) > 0.5 for o in things) or b in plated]
     logos = [l for l in logos if not any(inside_frac(l["box"], o["box"]) > 0.5 for o in things)]
     blocks = [b for b in blocks if b["lh"] >= 0.02 * H]      # text smaller than this is fine print (packaging, labels), not a message
-    # The brand bar: text in the bottom strip is the company's own name/logo, not a message, but only when no logo was found elsewhere
-    # and the text is not on a button. A button at the bottom is a text of the ad.
-    footer = [b for b in blocks if (b["box"][1] + b["box"][3]) / 2 > 0.85 * H and not find_plate(rgb, b["box"])]
-    other_logo = any((l["box"][1] + l["box"][3]) / 2 <= 0.85 * H for l in logos)
-    if footer and not other_logo:
-        blocks = [b for b in blocks if b not in footer]
-        logos = [l for l in logos if (l["box"][1] + l["box"][3]) / 2 <= 0.85 * H] + [{"kind": "logo", "score": 1.0, "box": [
-            min([b["box"][0] for b in footer] + [l["box"][0] for l in logos if (l["box"][1] + l["box"][3]) / 2 > 0.85 * H]),
-            min([b["box"][1] for b in footer] + [l["box"][1] for l in logos if (l["box"][1] + l["box"][3]) / 2 > 0.85 * H]),
-            max([b["box"][2] for b in footer] + [l["box"][2] for l in logos if (l["box"][1] + l["box"][3]) / 2 > 0.85 * H]),
-            max([b["box"][3] for b in footer] + [l["box"][3] for l in logos if (l["box"][1] + l["box"][3]) / 2 > 0.85 * H])]}]
-    elif footer:
-        blocks = [b for b in blocks if b not in footer]        # fine print / brand text at the bottom: not a message
-
     layers = []
     covered = np.zeros((H, W), bool)
     for b in blocks:
@@ -467,42 +469,24 @@ def analyze(img):
     for o in sorted(prods, key=lambda o: (round(o["box"][1] / H * 8), o["box"][0])):
         fr = find_plate(rgb, o["box"], limit=False) if not people else None      # a big coloured shape (a card) that holds the product
         layers.append(box_layer("product", o, **({"frame_plate": fr} if fr and fr["w"] * fr["h"] > 0.5 * (o["box"][2] - o["box"][0]) * (o["box"][3] - o["box"][1]) / (W * H) else {})))
-    if logos:
-        big = max(logos, key=lambda o: (o["box"][2] - o["box"][0]) * (o["box"][3] - o["box"][1]))
-        layers.append(box_layer("logo", big, align="center", plate=find_plate(rgb, big["box"], limit=False)))   # a sticker/box the template logo sits on        # your one logo goes where the template's main logo is
+    for o in sorted(logos, key=lambda o: (o["box"][0] + o["box"][2]))[:3]:          # every logo place of the template, left to right
+        layers.append(box_layer("logo", o, align="center", plate=find_plate(rgb, o["box"], limit=False)))
 
-    # text: colour, alignment and size from the pixels; the biggest block is the offer, the ones above it the headline, below it the line under
+    # text: every text block the detector found is a slot of its own (no roles): its place, size, colour, alignment, the box behind it
+    # if it has one, and a small crop of the original words so the user can see which slot he is filling. Reading order: top to bottom.
     styled = []
     for b in blocks:
         st = text_style(rgb, b)
-        txt = " ".join(l["text"] for l in b["lines"])
-        styled.append({"b": b, "st": st, "n": len(b["lines"]), "lh": b["lh"] / H, "text": txt, "cy": (b["box"][1] + b["box"][3]) / 2 / H})
-    roles = {}
-    if styled:
-        offer = max(styled, key=lambda s: s["lh"])
-        roles[id(offer)] = "offer"
-        above = sorted([s for s in styled if s["cy"] < offer["cy"]], key=lambda s: s["cy"])
-        below = sorted([s for s in styled if s["cy"] > offer["cy"]], key=lambda s: s["cy"])
-        for s_ in styled:
-            s_["plate"] = find_plate(rgb, s_["b"]["box"])
-        if above:
-            roles[id(above[-1])] = "headline"          # the message right above the offer (the top row is usually the brand)
-        labelled = [s_ for s_ in below if s_["plate"]]
-        plain = [s_ for s_ in below if not s_["plate"]]
-        if labelled:
-            roles[id(labelled[-1])] = "cta"            # a label or button under the offer
-        if plain:
-            roles[id(plain[0])] = "sub"                # the line right under the offer
-    for s in styled:
-        role = roles.get(id(s))
-        if not role:
-            continue
-        x0, y0, x1, y1 = s["b"]["box"]
-        weight = 800 if s["lh"] > 0.07 else 700 if s["st"]["ink"] > 0.2 else 500
-        layers.append({"type": "text", "role": role, "x": fx(x0), "y": fy(y0), "w": fx(x1 - x0), "h": fy(y1 - y0),
-                       "color": s["st"]["color"], "align": s["st"]["align"], "weight": weight,
-                       "fontSize": round(s["lh"] * 1.05, 4), "uppercase": False, "lines": s["n"], "sample": s["text"][:40],
-                       "plate": s["plate"], "rotation": (s["plate"] or {}).get("rotation", 0)})
+        styled.append({"b": b, "st": st, "n": len(b["lines"]), "lh": b["lh"] / H, "cy": (b["box"][1] + b["box"][3]) / 2 / H, "cx": (b["box"][0] + b["box"][2]) / 2 / W})
+    styled.sort(key=lambda s_: (round(s_["cy"] * 40), s_["cx"]))
+    for i, s_ in enumerate(styled[:8]):
+        x0, y0, x1, y1 = s_["b"]["box"]
+        plate = find_plate(rgb, s_["b"]["box"])
+        weight = 800 if s_["lh"] > 0.07 else 700 if s_["st"]["ink"] > 0.2 else 500
+        layers.append({"type": "text", "slot": i, "role": "slot", "x": fx(x0), "y": fy(y0), "w": fx(x1 - x0), "h": fy(y1 - y0),
+                       "color": s_["st"]["color"], "align": s_["st"]["align"], "weight": weight,
+                       "fontSize": round(s_["lh"] * 1.05, 4), "uppercase": False, "lines": s_["n"], "thumb": text_thumb(rgb, s_["b"]["box"]),
+                       "plate": plate, "rotation": (plate or {}).get("rotation", 0)})
 
     ratio = W / H
     aspect = "landscape" if ratio > 1.3 else "story" if ratio < 0.62 else "portrait" if ratio < 0.9 else "square"
