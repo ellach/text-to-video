@@ -217,7 +217,43 @@ def text_style(rgb, block):
     else:
         cx = (x0 + x1) / 2 / W
         align = "left" if x0 / W < 0.08 else "right" if x1 / W > 0.92 else "center" if 0.4 < cx < 0.6 else ("left" if cx < 0.5 else "right")
-    return {"color": hexc(color), "ink": ratio, "align": align}
+    # the look of the letters: a colour gradient across the words, a glow or a drop shadow around them
+    gradient, fx = None, None
+    try:
+        import cv2
+        box_rgb = rgb[y0:y1, x0:x1]
+        bg_img = np.linalg.norm(box_rgb.astype(np.float32) - bg, axis=2)
+        ink_m = (bg_img > 70).astype(np.uint8)
+        if ink_m.sum() > 60:
+            cols = np.where(ink_m.any(axis=0))[0]
+            xa, xb = int(cols.min()), int(cols.max()) + 1
+            parts = []
+            for k in range(4):
+                a_, b_ = xa + (xb - xa) * k // 4, xa + (xb - xa) * (k + 1) // 4
+                m_ = ink_m[:, a_:b_].astype(bool)
+                if m_.sum() > 15:
+                    px_ = box_rgb[:, a_:b_][m_].astype(np.float32)
+                    d_ = np.linalg.norm(px_ - bg, axis=1)
+                    parts.append(np.median(px_[d_ >= np.percentile(d_, 55)], axis=0))
+            if len(parts) >= 3 and max(float(np.abs(parts[i] - parts[j]).sum()) for i in range(len(parts)) for j in range(i)) > 55:
+                gradient = [hexc(parts[0]), hexc(parts[len(parts) // 2]), hexc(parts[-1])]
+        # halo: colours in a thin band around the letters compared with the backdrop further away
+        reg = rgb[Y0:Y1, X0:X1]
+        full = (np.linalg.norm(reg.astype(np.float32) - bg, axis=2) > 70).astype(np.uint8)
+        d_near = cv2.dilate(full, np.ones((9, 9), np.uint8)) - cv2.dilate(full, np.ones((3, 3), np.uint8))
+        d_far = 1 - cv2.dilate(full, np.ones((31, 31), np.uint8))
+        if d_near.sum() > 80 and d_far.sum() > 80:
+            near_c = np.median(reg[d_near.astype(bool)], axis=0)
+            far_c = np.median(reg[d_far.astype(bool)], axis=0)
+            lum = lambda c: 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
+            if float(np.abs(near_c - far_c).sum()) > 24:
+                if lum(near_c) > lum(far_c) + 12 and lum(near_c) > 80:
+                    fx = {"id": "glow", "color": hexc(near_c)}
+                elif lum(near_c) < lum(far_c) - 12:
+                    fx = {"id": "drop", "color": hexc(near_c * 0.4)}
+    except Exception as e:
+        print("text look failed:", repr(e)[:120], flush=True)
+    return {"color": hexc(color), "ink": ratio, "align": align, "gradient": gradient, "fx": fx}
 
 
 # ------------------------------------------------------------------ 2. detection + exact shapes
@@ -558,7 +594,7 @@ def analyze(img):
         weight = 800 if s_["lh"] > 0.07 else 700 if s_["st"]["ink"] > 0.2 else 500
         layers.append({"type": "text", "slot": i, "role": "slot", "x": fx(x0), "y": fy(y0), "w": fx(x1 - x0), "h": fy(y1 - y0),
                        "color": s_["st"]["color"], "align": s_["st"]["align"], "weight": weight,
-                       "fontSize": round(s_["lh"] * 1.05, 4), "uppercase": False, "lines": s_["n"], "thumb": text_thumb(rgb, s_["b"]["box"]),
+                       "fontSize": round(s_["lh"] * 1.05, 4), "uppercase": False, "lines": s_["n"], "gradient": s_["st"].get("gradient"), "fx": s_["st"].get("fx"), "thumb": text_thumb(rgb, s_["b"]["box"]),
                        "plate": plate, "plate_icon": plate_icon(rgb, plate, s_["b"]["box"]) if plate else None, "rotation": (plate or {}).get("rotation", 0)})
 
     ratio = W / H
