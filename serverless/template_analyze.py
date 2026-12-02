@@ -159,7 +159,7 @@ def read_text(rgb):
                 break
         else:
             rows.append(list(b))
-    lines = [{"text": read_line_text(rgb, r), "box": r} for r in rows]
+    lines = [{"text": read_line_text(rgb, r), "box": r, "plate": bool(find_plate(rgb, r))} for r in rows]   # a line on a solid label never joins the lines around it
     lines.sort(key=lambda l: (l["box"][1], l["box"][0]))
     blocks = []
     for ln in lines:
@@ -173,7 +173,7 @@ def read_text(rgb):
             same_size = 0.62 <= h / lh <= 1.6
             overlap = min(x1, bx1) - max(x0, bx0)
             aligned = overlap > 0.3 * min(x1 - x0, bx1 - bx0)
-            if same_size and aligned and -0.2 * lh <= gap <= 0.9 * lh:
+            if same_size and aligned and -0.2 * lh <= gap <= 0.9 * lh and ln["plate"] == b["lines"][0]["plate"]:
                 b["lines"].append(ln)
                 b["box"] = [min(bx0, x0), min(by0, y0), max(bx1, x1), max(by1, y1)]
                 b["lh"] = float(np.mean([l["box"][3] - l["box"][1] for l in b["lines"]]))

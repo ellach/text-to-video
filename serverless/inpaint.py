@@ -242,9 +242,13 @@ def clean(img, foreground, max_side=1536, passes=2, filler="sdxl"):
         far_small = cv2.resize(far.astype(np.uint8), (96, 96), interpolation=cv2.INTER_NEAREST).astype(bool)
         gx = cv2.GaussianBlur(small.astype(np.float32), (0, 0), 6)
         resid = np.abs(small.astype(np.float32) - gx).mean(axis=2)[far_small] if far_small.sum() > 200 else None
-        flat = resid is not None and float(np.percentile(resid, 90)) < 9.0
+        flat = resid is not None and float(np.percentile(resid, 90)) < 14.0
         info["flat_backdrop"] = bool(flat)
         if flat:
+            # wider than the erased area, so the faint shadows and halos around the old objects go too
+            k = 2 * max(5, int(0.035 * max(cur.size))) + 1
+            mask = np.maximum(mask, cv2.dilate(mask, np.ones((k, k), np.uint8)))
+            total = mask if total is None else np.maximum(total, mask)
             filled = smooth_backdrop(cur, mask)
         if filler == "sdxl" and filled is None:
             try:
