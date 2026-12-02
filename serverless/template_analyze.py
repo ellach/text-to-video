@@ -456,6 +456,17 @@ def analyze(img):
     # (a text on a solid label/button is a message even when it sits over the person or products)
     blocks = [b for b in blocks if not any(inside_frac(b["box"], o["box"]) > 0.5 for o in things) or b in plated]
     logos = [l for l in logos if not any(inside_frac(l["box"], o["box"]) > 0.5 for o in things)]
+    # a "logo" that is really a piece of text (a big headline taken for a logo) is text
+    logos = [l for l in logos if not any(inside_frac(l["box"], b["box"]) > 0.5 or iou(l["box"], b["box"]) > 0.4 for b in blocks)]
+    # a short text in a top/bottom corner, outside any button, is the brand mark of the ad (an emblem with its word): a logo place, not a text
+    for b in list(blocks):
+        bx0, by0, bx1, by1 = b["box"]
+        if b in plated or len(b["lines"]) > 2:
+            continue
+        cx, cy = (bx0 + bx1) / 2 / W, (by0 + by1) / 2 / H
+        if (bx1 - bx0) < 0.34 * W and (by1 - by0) < 0.1 * H and (cy < 0.14 or cy > 0.9) and (cx < 0.3 or cx > 0.7):
+            logos.append({"kind": "logo", "score": 1.0, "box": [bx0, by0, bx1, by1]})
+            blocks.remove(b)
     # a logo with a word next to it (an emblem + "Card", "x Partner") is one lockup: the word belongs to the logo, not to the texts
     for l in logos:
         for _ in range(2):
