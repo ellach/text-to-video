@@ -234,7 +234,19 @@ def clean(img, foreground, max_side=1536, passes=2, filler="sdxl"):
         mask = build_mask(cur, words, masks)
         total = mask if total is None else np.maximum(total, mask)
         filled = None
-        if filler == "sdxl":
+        # A flat backdrop (one colour or a soft gradient) is filled with just the smooth backdrop: a model would invent dark patches in it.
+        import cv2
+        clean_px = np.asarray(cur)
+        far = ~cv2.dilate(mask.astype(np.uint8), np.ones((31, 31), np.uint8)).astype(bool)
+        small = cv2.resize(clean_px, (96, 96), interpolation=cv2.INTER_AREA)
+        far_small = cv2.resize(far.astype(np.uint8), (96, 96), interpolation=cv2.INTER_NEAREST).astype(bool)
+        gx = cv2.GaussianBlur(small.astype(np.float32), (0, 0), 6)
+        resid = np.abs(small.astype(np.float32) - gx).mean(axis=2)[far_small] if far_small.sum() > 200 else None
+        flat = resid is not None and float(np.percentile(resid, 90)) < 9.0
+        info["flat_backdrop"] = bool(flat)
+        if flat:
+            filled = smooth_backdrop(cur, mask)
+        if filler == "sdxl" and filled is None:
             try:
                 # start from the stain-free smooth backdrop, so the model only adds a little texture and cannot invent big things
                 base = _blend(cur, smooth_backdrop(cur, mask), mask, grain=False)

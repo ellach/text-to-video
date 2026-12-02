@@ -361,7 +361,8 @@ def analyze(img):
     blocks = [b for b in blocks if not any(inside_frac(b["box"], l["box"]) > 0.6 for l in logos)]   # words inside a logo are the logo
     # Text or logos that sit ON a product or the person are packaging and clothing prints, not part of the layout.
     things = people + prods
-    blocks = [b for b in blocks if not any(inside_frac(b["box"], o["box"]) > 0.5 for o in things)]
+    # (a text on a solid label/button is a message even when it sits over the person or products)
+    blocks = [b for b in blocks if not any(inside_frac(b["box"], o["box"]) > 0.5 for o in things) or find_plate(rgb, b["box"])]
     logos = [l for l in logos if not any(inside_frac(l["box"], o["box"]) > 0.5 for o in things)]
     blocks = [b for b in blocks if b["lh"] >= 0.02 * H]      # text smaller than this is fine print (packaging, labels), not a message
     # The brand bar: text in the bottom strip of the picture is the company's own name/logo, not a message. It becomes the logo place.
