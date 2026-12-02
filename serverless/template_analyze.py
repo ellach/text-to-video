@@ -303,6 +303,41 @@ def debug_picture(rgb, layers):
     return "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode() if ok else None
 
 
+def find_plate(rgb, box):
+    """A solid coloured box behind a piece of text (a black label, a button, a banner): its colour, extent and corner roundness,
+    or None. Found from pixels: the ring just around the text is one flat colour that differs from the area further out."""
+    import cv2
+    H, W = rgb.shape[:2]
+    x0, y0, x1, y1 = [int(v) for v in box]
+    lh = max(4, y1 - y0)
+    p1, p2, p3 = max(3, int(lh * 0.2)), max(6, int(lh * 0.5)), max(10, int(lh * 1.0))
+    def band(a, b):
+        m = np.zeros((H, W), bool)
+        m[max(0, y0 - b):min(H, y1 + b), max(0, x0 - b):min(W, x1 + b)] = True
+        m[max(0, y0 - a):min(H, y1 + a), max(0, x0 - a):min(W, x1 + a)] = False
+        return m
+    inner, outer = rgb[band(1, p1)], rgb[band(p2, p3)]
+    if len(inner) < 50 or len(outer) < 50:
+        return None
+    ci, co = np.median(inner, axis=0), np.median(outer, axis=0)
+    flat = float((np.abs(inner.astype(int) - ci).sum(axis=1) < 60).mean())
+    if flat < 0.8 or float(np.abs(ci - co).sum()) < 90:
+        return None
+    near = (np.abs(rgb.astype(int) - ci).sum(axis=2) < 60)
+    near[y0:y1, x0:x1] = True
+    n, lab = cv2.connectedComponents(near.astype(np.uint8), connectivity=4)
+    comp = lab == lab[(y0 + y1) // 2, (x0 + x1) // 2]
+    ys, xs = np.where(comp)
+    bx0, by0, bx1, by1 = xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
+    w, h = bx1 - bx0, by1 - by0
+    if w * h > 0.45 * W * H or w > 4 * (x1 - x0) + 40 or h > 4 * lh + 40 or w * h < (x1 - x0) * (y1 - y0):
+        return None
+    top = comp[by0 + 1, bx0:bx1]
+    r = int(np.argmax(top)) if top.any() else 0           # empty pixels at the start of the top row = the corner roundness
+    return {"x": round(bx0 / W, 4), "y": round(by0 / H, 4), "w": round(w / W, 4), "h": round(h / H, 4), "color": hexc(ci),
+            "radius": round(min(0.5, r / max(1, min(w, h))), 3)}
+
+
 def analyze(img):
     """Only what the models find, with no sorting rules: text boxes (OCR detector), the person, products and logos
     (Grounding DINO), the person's exact outline (SAM) and the background colours (pixels no box covers)."""
@@ -411,7 +446,8 @@ def analyze(img):
         weight = 800 if s["lh"] > 0.07 else 700 if s["st"]["ink"] > 0.2 else 500
         layers.append({"type": "text", "role": role, "x": fx(x0), "y": fy(y0), "w": fx(x1 - x0), "h": fy(y1 - y0),
                        "color": s["st"]["color"], "align": s["st"]["align"], "weight": weight,
-                       "fontSize": round(s["lh"] * 1.05, 4), "uppercase": False, "lines": s["n"], "sample": s["text"][:40]})
+                       "fontSize": round(s["lh"] * 1.05, 4), "uppercase": False, "lines": s["n"], "sample": s["text"][:40],
+                       "plate": find_plate(rgb, s["b"]["box"])})
 
     ratio = W / H
     aspect = "landscape" if ratio > 1.3 else "story" if ratio < 0.62 else "portrait" if ratio < 0.9 else "square"
