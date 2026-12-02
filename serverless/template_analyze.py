@@ -199,7 +199,11 @@ def text_style(rgb, block):
     ink = dist > 70
     ratio = float(ink.mean()) if len(ink) else 0.0
     if ink.sum() > 10:
-        color = np.median(inner[ink], axis=0)
+        far = dist[ink]
+        pick = inner[ink][far >= np.percentile(far, 55)]          # the pixels furthest from the backdrop: the real ink, not anti-aliased edges
+        color = np.median(pick, axis=0)
+        if float(np.abs(color - bg).sum()) < 150:                  # too close to the backdrop to read: use white or dark
+            color = np.array([255, 255, 255]) if bg.mean() < 140 else np.array([17, 24, 39])
     else:
         color = np.array([255, 255, 255]) if bg.mean() < 128 else np.array([17, 24, 39])
     lines = block["lines"]
@@ -434,10 +438,13 @@ def analyze(img):
         roles[id(offer)] = "offer"
         above = sorted([s for s in styled if s["cy"] < offer["cy"]], key=lambda s: s["cy"])
         below = sorted([s for s in styled if s["cy"] > offer["cy"]], key=lambda s: s["cy"])
+        for s_ in styled:
+            s_["plate"] = find_plate(rgb, s_["b"]["box"])
         if above:
-            roles[id(above[0])] = "headline"          # the first message of the template
+            roles[id(above[-1])] = "headline"          # the message right above the offer (the top row is usually the brand)
         if below:
-            roles[id(below[0])] = "sub"          # the line right under the offer
+            labelled = [s_ for s_ in below if s_["plate"]]
+            roles[id((labelled or below)[-1] if labelled else below[0])] = "sub"          # a label/button under the offer, else the line right under it
     for s in styled:
         role = roles.get(id(s))
         if not role:
@@ -447,7 +454,7 @@ def analyze(img):
         layers.append({"type": "text", "role": role, "x": fx(x0), "y": fy(y0), "w": fx(x1 - x0), "h": fy(y1 - y0),
                        "color": s["st"]["color"], "align": s["st"]["align"], "weight": weight,
                        "fontSize": round(s["lh"] * 1.05, 4), "uppercase": False, "lines": s["n"], "sample": s["text"][:40],
-                       "plate": find_plate(rgb, s["b"]["box"])})
+                       "plate": s["plate"]})
 
     ratio = W / H
     aspect = "landscape" if ratio > 1.3 else "story" if ratio < 0.62 else "portrait" if ratio < 0.9 else "square"
