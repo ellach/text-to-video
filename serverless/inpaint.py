@@ -246,7 +246,7 @@ def clean(img, foreground, max_side=1536, passes=2, filler="sdxl"):
         info["flat_backdrop"] = bool(flat)
         if flat:
             # wider than the erased area, so the faint shadows and halos around the old objects go too
-            k = 2 * max(5, int(0.035 * max(cur.size))) + 1
+            k = 2 * max(5, int(0.02 * max(cur.size))) + 1
             mask = np.maximum(mask, cv2.dilate(mask, np.ones((k, k), np.uint8)))
             total = mask if total is None else np.maximum(total, mask)
             filled = smooth_backdrop(cur, mask)
