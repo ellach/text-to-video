@@ -289,7 +289,7 @@ def auto_masks(img):
 
 
 # ------------------------------------------------------------------ 3. put it together
-def debug_picture(rgb, layers, raw=()):
+def debug_picture(rgb, layers, raw=(), raw_logos=()):
     """The template with a coloured box and a name on everything that was found (for checking the analysis)."""
     import cv2
     img = rgb.copy()
@@ -298,6 +298,9 @@ def debug_picture(rgb, layers, raw=()):
     for b in raw:                                           # every text box the detector found, before any rule: thin grey
         x0, y0, x1, y1 = [int(v) for v in b["box"]]
         cv2.rectangle(img, (x0, y0), (x1, y1), (190, 190, 190), 1)
+    for b in raw_logos:                                     # every logo the finder returned: thin magenta
+        x0, y0, x1, y1 = [int(v) for v in b["box"]]
+        cv2.rectangle(img, (x0, y0), (x1, y1), (255, 0, 255), 1)
     for l in layers:
         if l["type"] == "text" and l.get("plate"):          # a solid label behind text: green
             q = l["plate"]
@@ -372,11 +375,19 @@ def analyze(img):
     people = sorted([o for o in objs if o["kind"] == "person"], key=lambda o: -((o["box"][2] - o["box"][0]) * (o["box"][3] - o["box"][1])))[:1]
     prods = [o for o in objs if o["kind"] == "product"]
     logos = [o for o in objs if o["kind"] == "logo"]
-    blocks = [b for b in blocks if not any(inside_frac(b["box"], l["box"]) > 0.6 for l in logos)]   # words inside a logo are the logo
+    raw_logos = list(logos)
+    # A text on a solid label/button is a message, and the label itself is not a logo (the logo finder often takes a black label for one).
+    plated = [b for b in blocks if find_plate(rgb, b["box"])]
+    def around(b):
+        x0, y0, x1, y1 = b["box"]
+        pw, ph = (x1 - x0) * 0.35, (y1 - y0) * 0.8
+        return [x0 - pw, y0 - ph, x1 + pw, y1 + ph]
+    logos = [l for l in logos if not any(inside_frac(l["box"], around(b)) > 0.6 for b in plated)]
+    blocks = [b for b in blocks if b in plated or not any(inside_frac(b["box"], l["box"]) > 0.6 for l in logos)]   # words inside a logo are the logo
     # Text or logos that sit ON a product or the person are packaging and clothing prints, not part of the layout.
     things = people + prods
     # (a text on a solid label/button is a message even when it sits over the person or products)
-    blocks = [b for b in blocks if not any(inside_frac(b["box"], o["box"]) > 0.5 for o in things) or find_plate(rgb, b["box"])]
+    blocks = [b for b in blocks if not any(inside_frac(b["box"], o["box"]) > 0.5 for o in things) or b in plated]
     logos = [l for l in logos if not any(inside_frac(l["box"], o["box"]) > 0.5 for o in things)]
     blocks = [b for b in blocks if b["lh"] >= 0.02 * H]      # text smaller than this is fine print (packaging, labels), not a message
     # The brand bar: text in the bottom strip of the picture is the company's own name/logo, not a message. It becomes the logo place.
@@ -474,5 +485,5 @@ def analyze(img):
     ratio = W / H
     aspect = "landscape" if ratio > 1.3 else "story" if ratio < 0.62 else "portrait" if ratio < 0.9 else "square"
     return {"aspect": aspect, "ratio": round(ratio, 4), "background": background, "gradient": stops, "layers": layers,
-            "debug": debug_picture(rgb, layers, raw_blocks),
+            "debug": debug_picture(rgb, layers, raw_blocks, raw_logos),
             "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes)}}
