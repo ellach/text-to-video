@@ -289,13 +289,19 @@ def auto_masks(img):
 
 
 # ------------------------------------------------------------------ 3. put it together
-def debug_picture(rgb, layers):
+def debug_picture(rgb, layers, raw=()):
     """The template with a coloured box and a name on everything that was found (for checking the analysis)."""
     import cv2
     img = rgb.copy()
     H, W = img.shape[:2]
     col = {"text": (255, 40, 40), "person": (40, 80, 255), "product": (255, 150, 0), "logo": (220, 0, 220), "shape": (0, 220, 220), "decoration": (255, 230, 0)}
+    for b in raw:                                           # every text box the detector found, before any rule: thin grey
+        x0, y0, x1, y1 = [int(v) for v in b["box"]]
+        cv2.rectangle(img, (x0, y0), (x1, y1), (190, 190, 190), 1)
     for l in layers:
+        if l["type"] == "text" and l.get("plate"):          # a solid label behind text: green
+            q = l["plate"]
+            cv2.rectangle(img, (int(q["x"] * W), int(q["y"] * H)), (int((q["x"] + q["w"]) * W), int((q["y"] + q["h"]) * H)), (0, 200, 0), 3)
         kind = l.get("kind") if l["type"] == "decor" else l["type"]
         name = l.get("role") if l["type"] == "text" else (l.get("frame") and f"person ({l['frame']})") if l["type"] == "person" else kind
         c = col.get(kind, (255, 255, 255))
@@ -354,6 +360,7 @@ def analyze(img):
     fy = lambda v: round(float(v) / H, 4)
 
     blocks = read_text(rgb)
+    raw_blocks = list(blocks)
     objs = detect(img)
     people = sorted([o for o in objs if o["kind"] == "person"], key=lambda o: -((o["box"][2] - o["box"][0]) * (o["box"][3] - o["box"][1])))[:1]
     prods = [o for o in objs if o["kind"] == "product"]
@@ -460,5 +467,5 @@ def analyze(img):
     ratio = W / H
     aspect = "landscape" if ratio > 1.3 else "story" if ratio < 0.62 else "portrait" if ratio < 0.9 else "square"
     return {"aspect": aspect, "ratio": round(ratio, 4), "background": background, "gradient": stops, "layers": layers,
-            "debug": debug_picture(rgb, layers),
+            "debug": debug_picture(rgb, layers, raw_blocks),
             "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes)}}
