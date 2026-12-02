@@ -370,7 +370,7 @@ def find_plate(rgb, box):
         cx_, cy_, tw, th = tilted_box
         bx0, by0, w, h = cx_ - tw / 2, cy_ - th / 2, tw, th
     return {"x": round(bx0 / W, 4), "y": round(by0 / H, 4), "w": round(w / W, 4), "h": round(h / H, 4), "color": hexc(ci),
-            "radius": round(min(0.45, r / max(1, min(w, h))), 3), "rotation": round(float(ang), 1)}
+            "radius": round(min(0.25, 0.6 * r / max(1, min(w, h))), 3), "rotation": round(float(ang), 1)}
 
 
 def analyze(img):
