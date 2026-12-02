@@ -350,12 +350,27 @@ def find_plate(rgb, box):
     w, h = bx1 - bx0, by1 - by0
     if w * h > 0.45 * W * H or w > 4 * (x1 - x0) + 40 or h > 4 * lh + 40 or w * h < (x1 - x0) * (y1 - y0):
         return None
+    # tilt: the angle of the box's long side (a tilted sticker/label keeps its tilt)
+    nat = np.zeros((H, W), np.uint8)
+    nat[by0:by1, bx0:bx1] = (np.abs(rgb[by0:by1, bx0:bx1].astype(int) - ci).sum(axis=2) < 60) & comp[by0:by1, bx0:bx1]
+    nat = cv2.morphologyEx(nat, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+    cnts, _ = cv2.findContours(nat, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    (rcx, rcy), (rw, rh), ang = cv2.minAreaRect(max(cnts, key=cv2.contourArea))
+    if rw < rh:
+        ang += 90
+    ang = ((ang + 90) % 180) - 90                       # -90..90, 0 = level
+    if abs(ang) < 1.5 or abs(ang) > 25:
+        ang = 0.0
+    tilted_box = (rcx, rcy, max(rw, rh), min(rw, rh)) if ang else None
     sub = comp[by0:by1, bx0:bx1]
     m = max(2, int(min(w, h) / 2))
     miss = [float((~sub[:m, :m]).sum()), float((~sub[:m, -m:]).sum()), float((~sub[-m:, :m]).sum()), float((~sub[-m:, -m:]).sum())]
     r = float(np.sqrt(np.mean(miss) / (1 - np.pi / 4)))            # the empty corner area of a rounded rectangle is (1 - pi/4) * r^2
+    if tilted_box:                                       # a tilted box is described by its own (unrotated) size around its centre
+        cx_, cy_, tw, th = tilted_box
+        bx0, by0, w, h = cx_ - tw / 2, cy_ - th / 2, tw, th
     return {"x": round(bx0 / W, 4), "y": round(by0 / H, 4), "w": round(w / W, 4), "h": round(h / H, 4), "color": hexc(ci),
-            "radius": round(min(0.45, r / max(1, min(w, h))), 3)}
+            "radius": round(min(0.45, r / max(1, min(w, h))), 3), "rotation": round(float(ang), 1)}
 
 
 def analyze(img):
@@ -480,7 +495,7 @@ def analyze(img):
         layers.append({"type": "text", "role": role, "x": fx(x0), "y": fy(y0), "w": fx(x1 - x0), "h": fy(y1 - y0),
                        "color": s["st"]["color"], "align": s["st"]["align"], "weight": weight,
                        "fontSize": round(s["lh"] * 1.05, 4), "uppercase": False, "lines": s["n"], "sample": s["text"][:40],
-                       "plate": s["plate"]})
+                       "plate": s["plate"], "rotation": (s["plate"] or {}).get("rotation", 0)})
 
     ratio = W / H
     aspect = "landscape" if ratio > 1.3 else "story" if ratio < 0.62 else "portrait" if ratio < 0.9 else "square"
