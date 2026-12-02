@@ -389,6 +389,36 @@ def text_thumb(rgb, box, max_w=240):
     return "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode() if ok else None
 
 
+def plate_icon(rgb, plate, box):
+    """Small drawn marks on a label/button besides its words (arrows, a chevron, an icon): their pixels as a transparent picture, or None."""
+    import cv2
+    H, W = rgb.shape[:2]
+    px0, py0 = int(plate["x"] * W), int(plate["y"] * H)
+    px1, py1 = px0 + int(plate["w"] * W), py0 + int(plate["h"] * H)
+    mx, my = int((px1 - px0) * 0.03), int((py1 - py0) * 0.12)
+    px0, px1, py0, py1 = max(0, px0 + mx), min(W, px1 - mx), max(0, py0 + my), min(H, py1 - my)
+    if px1 - px0 < 8 or py1 - py0 < 8:
+        return None
+    base = np.array([int(plate["color"][i:i + 2], 16) for i in (1, 3, 5)], float)
+    diff = np.abs(rgb.astype(int) - base).sum(axis=2) > 120
+    m = np.zeros((H, W), bool)
+    m[py0:py1, px0:px1] = diff[py0:py1, px0:px1]
+    bx0, by0, bx1, by1 = [int(v) for v in box]
+    pad = max(4, int((by1 - by0) * 0.15))
+    m[max(0, by0 - pad):by1 + pad, max(0, bx0 - pad):bx1 + pad] = False          # the words themselves are not an icon
+    n, lab, st, _ = cv2.connectedComponentsWithStats(m.astype(np.uint8), connectivity=8)
+    keep = np.zeros_like(m)
+    for i in range(1, n):
+        if st[i, cv2.CC_STAT_AREA] >= 25:
+            keep |= lab == i
+    ys, xs = np.where(keep)
+    if len(xs) < 40 or (xs.max() - xs.min()) > 0.5 * (px1 - px0):
+        return None
+    b = [xs.min(), ys.min(), xs.max() + 1, ys.max() + 1]
+    src = crop_png(rgb, keep, b)
+    return {"x": round(b[0] / W, 4), "y": round(b[1] / H, 4), "w": round((b[2] - b[0]) / W, 4), "h": round((b[3] - b[1]) / H, 4), "src": src} if src else None
+
+
 def analyze(img):
     """Only what the models find, with no sorting rules: text boxes (OCR detector), the person, products and logos
     (Grounding DINO), the person's exact outline (SAM) and the background colours (pixels no box covers)."""
@@ -406,6 +436,12 @@ def analyze(img):
     people = sorted([o for o in objs if o["kind"] == "person"], key=lambda o: -((o["box"][2] - o["box"][0]) * (o["box"][3] - o["box"][1])))[:1]
     prods = [o for o in objs if o["kind"] == "product"]
     logos = [o for o in objs if o["kind"] == "logo"]
+    # the logo finder is asked the way the eraser asks it too (flat brand marks are often missed otherwise)
+    import template_models as TM
+    for d in TM.detect(img, "a logo. a watermark. a brand mark.", 0.25, 0.2):
+        bw, bh = d["box"][2] - d["box"][0], d["box"][3] - d["box"][1]
+        if bw * bh < 0.25 * W * H and all(iou(d["box"], l["box"]) <= 0.5 for l in logos):
+            logos.append({"kind": "logo", "score": d["score"], "box": d["box"]})
     raw_logos = list(logos)
     # A text on a solid label/button is a message, and the label itself is not a logo (the logo finder often takes a black label for one).
     plated = [b for b in blocks if find_plate(rgb, b["box"])]
@@ -420,6 +456,21 @@ def analyze(img):
     # (a text on a solid label/button is a message even when it sits over the person or products)
     blocks = [b for b in blocks if not any(inside_frac(b["box"], o["box"]) > 0.5 for o in things) or b in plated]
     logos = [l for l in logos if not any(inside_frac(l["box"], o["box"]) > 0.5 for o in things)]
+    # a logo with a word next to it (an emblem + "Card", "x Partner") is one lockup: the word belongs to the logo, not to the texts
+    for l in logos:
+        for _ in range(2):
+            lx0, ly0, lx1, ly1 = l["box"]
+            lhh = ly1 - ly0
+            for b in list(blocks):
+                if b in plated:
+                    continue
+                bx0, by0, bx1, by1 = b["box"]
+                vov = min(ly1, by1) - max(ly0, by0)
+                gap = max(0, bx0 - lx1, lx0 - bx1)
+                if vov > 0.6 * min(lhh, by1 - by0) and gap < 0.6 * lhh and (by1 - by0) <= 1.3 * lhh:
+                    l["box"] = [min(lx0, bx0), min(ly0, by0), max(lx1, bx1), max(ly1, by1)]
+                    blocks.remove(b)
+                    lx0, ly0, lx1, ly1 = l["box"]
     blocks = [b for b in blocks if b["lh"] >= 0.02 * H]      # text smaller than this is fine print (packaging, labels), not a message
     layers = []
     covered = np.zeros((H, W), bool)
@@ -486,7 +537,7 @@ def analyze(img):
         layers.append({"type": "text", "slot": i, "role": "slot", "x": fx(x0), "y": fy(y0), "w": fx(x1 - x0), "h": fy(y1 - y0),
                        "color": s_["st"]["color"], "align": s_["st"]["align"], "weight": weight,
                        "fontSize": round(s_["lh"] * 1.05, 4), "uppercase": False, "lines": s_["n"], "thumb": text_thumb(rgb, s_["b"]["box"]),
-                       "plate": plate, "rotation": (plate or {}).get("rotation", 0)})
+                       "plate": plate, "plate_icon": plate_icon(rgb, plate, s_["b"]["box"]) if plate else None, "rotation": (plate or {}).get("rotation", 0)})
 
     ratio = W / H
     aspect = "landscape" if ratio > 1.3 else "story" if ratio < 0.62 else "portrait" if ratio < 0.9 else "square"

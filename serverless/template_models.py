@@ -65,7 +65,7 @@ def ocr(img):
         import pytesseract
     rgb = np.asarray(img.convert("RGB"))
     H, W = rgb.shape[:2]
-    horizontal, free = _easyocr().detect(rgb)
+    horizontal, free = _easyocr().detect(rgb, text_threshold=0.5, low_text=0.3, link_threshold=0.4, canvas_size=1280)   # same settings as the layout analysis, so every text it sees gets erased
     boxes = [[x0, y0, x1, y1] for x0, x1, y0, y1 in (horizontal[0] if horizontal else [])]
     for poly in (free[0] if free else []):
         xs, ys = [p[0] for p in poly], [p[1] for p in poly]
