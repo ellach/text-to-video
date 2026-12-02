@@ -316,7 +316,7 @@ def debug_picture(rgb, layers, raw=(), raw_logos=()):
     return "data:image/jpeg;base64," + base64.b64encode(buf.tobytes()).decode() if ok else None
 
 
-def find_plate(rgb, box):
+def find_plate(rgb, box, limit=True):
     """A solid coloured box behind a piece of text (a black label, a button, a banner): its colour, extent and corner roundness,
     or None. Found from pixels: the ring just around the text is one flat colour that differs from the area further out."""
     import cv2
@@ -348,7 +348,7 @@ def find_plate(rgb, box):
     ys, xs = np.where(comp)
     bx0, by0, bx1, by1 = xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
     w, h = bx1 - bx0, by1 - by0
-    if w * h > 0.45 * W * H or w > 4 * (x1 - x0) + 40 or h > 4 * lh + 40 or w * h < (x1 - x0) * (y1 - y0):
+    if w * h > 0.45 * W * H or w * h < (x1 - x0) * (y1 - y0) or (limit and (w > 3.6 * (x1 - x0) + 20 or h > 3.0 * lh + 20)):   # a label hugs its text; a big shape is not a label
         return None
     # tilt: the angle of the box's long side (a tilted sticker/label keeps its tilt)
     nat = np.zeros((H, W), np.uint8)
@@ -405,15 +405,19 @@ def analyze(img):
     blocks = [b for b in blocks if not any(inside_frac(b["box"], o["box"]) > 0.5 for o in things) or b in plated]
     logos = [l for l in logos if not any(inside_frac(l["box"], o["box"]) > 0.5 for o in things)]
     blocks = [b for b in blocks if b["lh"] >= 0.02 * H]      # text smaller than this is fine print (packaging, labels), not a message
-    # The brand bar: text in the bottom strip of the picture is the company's own name/logo, not a message. It becomes the logo place.
-    footer = [b for b in blocks if (b["box"][1] + b["box"][3]) / 2 > 0.85 * H]
-    if footer:
+    # The brand bar: text in the bottom strip is the company's own name/logo, not a message, but only when no logo was found elsewhere
+    # and the text is not on a button. A button at the bottom is a text of the ad.
+    footer = [b for b in blocks if (b["box"][1] + b["box"][3]) / 2 > 0.85 * H and not find_plate(rgb, b["box"])]
+    other_logo = any((l["box"][1] + l["box"][3]) / 2 <= 0.85 * H for l in logos)
+    if footer and not other_logo:
         blocks = [b for b in blocks if b not in footer]
         logos = [l for l in logos if (l["box"][1] + l["box"][3]) / 2 <= 0.85 * H] + [{"kind": "logo", "score": 1.0, "box": [
             min([b["box"][0] for b in footer] + [l["box"][0] for l in logos if (l["box"][1] + l["box"][3]) / 2 > 0.85 * H]),
             min([b["box"][1] for b in footer] + [l["box"][1] for l in logos if (l["box"][1] + l["box"][3]) / 2 > 0.85 * H]),
             max([b["box"][2] for b in footer] + [l["box"][2] for l in logos if (l["box"][1] + l["box"][3]) / 2 > 0.85 * H]),
             max([b["box"][3] for b in footer] + [l["box"][3] for l in logos if (l["box"][1] + l["box"][3]) / 2 > 0.85 * H])]}]
+    elif footer:
+        blocks = [b for b in blocks if b not in footer]        # fine print / brand text at the bottom: not a message
 
     layers = []
     covered = np.zeros((H, W), bool)
@@ -461,11 +465,11 @@ def analyze(img):
         else:
             layers.append(box_layer("person", o, frame="rounded"))
     for o in sorted(prods, key=lambda o: (round(o["box"][1] / H * 8), o["box"][0])):
-        layers.append(box_layer("product", o))
+        fr = find_plate(rgb, o["box"], limit=False) if not people else None      # a big coloured shape (a card) that holds the product
+        layers.append(box_layer("product", o, **({"frame_plate": fr} if fr and fr["w"] * fr["h"] > 0.5 * (o["box"][2] - o["box"][0]) * (o["box"][3] - o["box"][1]) / (W * H) else {})))
     if logos:
-        low = [o for o in logos if (o["box"][1] + o["box"][3]) / 2 > 0.8 * H]      # a brand bar at the bottom wins over a mark elsewhere
-        big = max(low or logos, key=lambda o: (o["box"][2] - o["box"][0]) * (o["box"][3] - o["box"][1]))
-        layers.append(box_layer("logo", big, align="center", plate=find_plate(rgb, big["box"])))   # a sticker/box the template logo sits on        # your one logo goes where the template's main logo is
+        big = max(logos, key=lambda o: (o["box"][2] - o["box"][0]) * (o["box"][3] - o["box"][1]))
+        layers.append(box_layer("logo", big, align="center", plate=find_plate(rgb, big["box"], limit=False)))   # a sticker/box the template logo sits on        # your one logo goes where the template's main logo is
 
     # text: colour, alignment and size from the pixels; the biggest block is the offer, the ones above it the headline, below it the line under
     styled = []
@@ -483,9 +487,12 @@ def analyze(img):
             s_["plate"] = find_plate(rgb, s_["b"]["box"])
         if above:
             roles[id(above[-1])] = "headline"          # the message right above the offer (the top row is usually the brand)
-        if below:
-            labelled = [s_ for s_ in below if s_["plate"]]
-            roles[id((labelled or below)[-1] if labelled else below[0])] = "sub"          # a label/button under the offer, else the line right under it
+        labelled = [s_ for s_ in below if s_["plate"]]
+        plain = [s_ for s_ in below if not s_["plate"]]
+        if labelled:
+            roles[id(labelled[-1])] = "cta"            # a label or button under the offer
+        if plain:
+            roles[id(plain[0])] = "sub"                # the line right under the offer
     for s in styled:
         role = roles.get(id(s))
         if not role:
