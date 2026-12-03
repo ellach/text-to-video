@@ -504,6 +504,18 @@ def analyze(img):
             logos.append({"kind": "logo", "score": d["score"], "box": d["box"]})
     raw_logos = list(logos)
     # A text on a solid label/button is a message, and the label itself is not a logo (the logo finder often takes a black label for one).
+    # A near-square coloured tile with a word on it is a logo (a brand tile), not a button or label (those are wide): its box is the tile.
+    for b in list(blocks):
+        pl = find_plate(rgb, b["box"])
+        if not pl:
+            continue
+        pw, ph = pl["w"] * W, pl["h"] * H
+        tw, th = b["box"][2] - b["box"][0], b["box"][3] - b["box"][1]
+        if pw < 1.8 * ph and ph < 1.8 * pw and pw * ph > 1.3 * tw * th and pw * ph < 0.12 * W * H:
+            tb = [pl["x"] * W, pl["y"] * H, (pl["x"] + pl["w"]) * W, (pl["y"] + pl["h"]) * H]
+            blocks.remove(b)
+            if all(iou(tb, l["box"]) <= 0.5 for l in logos):
+                logos.append({"kind": "logo", "score": 1.0, "box": tb, "tile": True})
     plated = [b for b in blocks if find_plate(rgb, b["box"])]
     def around(b):
         x0, y0, x1, y1 = b["box"]
@@ -603,7 +615,7 @@ def analyze(img):
         fr = find_plate(rgb, o["box"], limit=False) if not people else None      # a big coloured shape (a card) that holds the product
         layers.append(box_layer("product", o, **({"frame_plate": fr} if fr and fr["w"] * fr["h"] > 0.5 * (o["box"][2] - o["box"][0]) * (o["box"][3] - o["box"][1]) / (W * H) else {})))
     for o in sorted(logos, key=lambda o: (o["box"][0] + o["box"][2]))[:3]:          # every logo place of the template, left to right
-        layers.append(box_layer("logo", o, align="center", plate=find_plate(rgb, o["box"], limit=False)))
+        layers.append(box_layer("logo", o, align="center", plate=None if o.get("tile") else find_plate(rgb, o["box"], limit=False)))
 
     # text: every text block the detector found is a slot of its own (no roles): its place, size, colour, alignment, the box behind it
     # if it has one, and a small crop of the original words so the user can see which slot he is filling. Reading order: top to bottom.
