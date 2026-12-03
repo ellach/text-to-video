@@ -17,6 +17,19 @@ def _get_lama():
     return _lama["m"]
 
 
+def _strong(img, box):
+    """Printed text or a coloured logo (strong contrast or colour) as opposed to a faint embossed pattern or a shadow."""
+    import cv2
+    a = np.asarray(img.convert("RGB"))
+    x0, y0, x1, y1 = [int(v) for v in box]
+    c = a[max(0, y0):y1, max(0, x0):x1]
+    if c.size == 0:
+        return False
+    hsv = cv2.cvtColor(c, cv2.COLOR_RGB2HSV).astype(np.float32)
+    lum = cv2.cvtColor(c, cv2.COLOR_RGB2GRAY).astype(np.float32)
+    return bool(lum.std() > 28 or np.percentile(hsv[..., 1], 90) > 110 or (lum.max() - lum.min()) > 110)
+
+
 def find_masks(img, foreground, keep=None):
     """Text boxes (OCR, any language) and the foreground: whatever stands out from the backdrop (people, products, a coin...).
     No list of object names: the foreground model decides what is an object and what is the backdrop."""
@@ -28,7 +41,7 @@ def find_masks(img, foreground, keep=None):
     if kb:
         # Places the user gives no photo for stay as they are in the template: no object, no print on it is erased there.
         import cv2
-        words = [w for w in words if not any(b[0] <= (w["box"][0] + w["box"][2]) / 2 <= b[2] and b[1] <= (w["box"][1] + w["box"][3]) / 2 <= b[3] for b in kb)]
+        words = [w for w in words if not (any(b[0] <= (w["box"][0] + w["box"][2]) / 2 <= b[2] and b[1] <= (w["box"][1] + w["box"][3]) / 2 <= b[3] for b in kb) and not _strong(img, w["box"]))]
         if fg is not None and fg.any():
             n, lab = cv2.connectedComponents(fg.astype(np.uint8), connectivity=8)
             fg = fg.copy()
@@ -42,7 +55,7 @@ def find_masks(img, foreground, keep=None):
     # logos and brand marks are flat graphics, so the foreground model often misses them: ask the detector for them by name
     for d in TM.detect(img, "a logo. a watermark. a brand mark.", 0.25, 0.2):
         x0, y0, x1, y1 = [int(v) for v in d["box"]]
-        if any(b[0] <= (x0 + x1) / 2 <= b[2] and b[1] <= (y0 + y1) / 2 <= b[3] for b in kb):
+        if any(b[0] <= (x0 + x1) / 2 <= b[2] and b[1] <= (y0 + y1) / 2 <= b[3] for b in kb) and not _strong(img, d["box"]):
             continue
         if (x1 - x0) * (y1 - y0) < 0.25 * img.width * img.height:
             m = np.zeros((img.height, img.width), bool)
@@ -257,10 +270,6 @@ def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None):
         if not words and not masks:
             break
         mask = build_mask(cur, words, masks)
-        for k in (keep or []):                       # a place the user gives no photo for is never touched, whatever else found something in it
-            if isinstance(k, (list, tuple)) and len(k) == 4:
-                cw, ch = cur.size
-                mask[int(k[1] * ch):int((k[1] + k[3]) * ch) + 1, int(k[0] * cw):int((k[0] + k[2]) * cw) + 1] = 0
         total = mask if total is None else np.maximum(total, mask)
         filled = None
         # A flat backdrop (one colour or a soft gradient) is filled with just the smooth backdrop: a model would invent dark patches in it.
@@ -288,6 +297,17 @@ def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None):
                 sm = np.asarray(smooth_backdrop(cur, mask), np.float32)
                 fl = np.asarray(filled, np.float32)
                 filled = np.clip(sm + np.clip(fl - sm, -36, 36), 0, 255).astype(np.uint8)
+                # where the picture around a hole is locally flat (a wall, a sky), the model only adds smudges: the smooth backdrop is better there
+                import cv2
+                mb = (mask > 0).astype(np.uint8)
+                near = cv2.dilate(mb, np.ones((9, 9), np.uint8)).astype(bool)
+                n_c, lab = cv2.connectedComponents(mb, connectivity=8)
+                cp = np.asarray(cur, np.float32)
+                for ci in range(1, n_c):
+                    comp = lab == ci
+                    ring = cv2.dilate(comp.astype(np.uint8), np.ones((45, 45), np.uint8)).astype(bool) & ~near
+                    if ring.sum() > 200 and cp[ring].std(axis=0).mean() < 12:
+                        filled[comp] = sm[comp].astype(np.uint8)
             except Exception as e:                      # fall back to LaMa instead of failing the ad
                 print("sdxl inpaint failed, using LaMa:", repr(e)[:300], flush=True)
                 info["filler"] = "lama (sdxl failed)"
