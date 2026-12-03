@@ -405,8 +405,23 @@ def find_plate(rgb, box, limit=True):
     if tilted_box:                                       # a tilted box is described by its own (unrotated) size around its centre
         cx_, cy_, tw, th = tilted_box
         bx0, by0, w, h = cx_ - tw / 2, cy_ - th / 2, tw, th
+    # the exact outline of the plate (an arrow, a tag, a ribbon, a burst... not only a rounded box) as a flat-colour picture
+    sil = None
+    try:
+        cnt = max(cnts, key=cv2.contourArea)
+        sm = np.zeros((H, W), np.uint8)
+        cv2.drawContours(sm, [cnt], -1, 255, thickness=-1)
+        sy, sx = np.where(sm > 0)
+        ax0, ay0, ax1, ay1 = int(sx.min()), int(sy.min()), int(sx.max()) + 1, int(sy.max()) + 1
+        a = cv2.GaussianBlur(sm[ay0:ay1, ax0:ax1], (0, 0), 1.0)
+        rgba = np.dstack([np.full((ay1 - ay0, ax1 - ax0, 3), ci.astype(np.uint8)), a])
+        ok_, buf_ = cv2.imencode(".png", cv2.cvtColor(rgba, cv2.COLOR_RGBA2BGRA))
+        if ok_ and (ax1 - ax0) * (ay1 - ay0) > 100:
+            sil = {"x": round(ax0 / W, 4), "y": round(ay0 / H, 4), "w": round((ax1 - ax0) / W, 4), "h": round((ay1 - ay0) / H, 4), "src": "data:image/png;base64," + base64.b64encode(buf_.tobytes()).decode()}
+    except Exception as e:
+        print("plate outline skipped:", repr(e)[:200], flush=True)
     return {"x": round(bx0 / W, 4), "y": round(by0 / H, 4), "w": round(w / W, 4), "h": round(h / H, 4), "color": hexc(ci),
-            "radius": round(min(0.25, 0.6 * r / max(1, min(w, h))), 3), "rotation": round(float(ang), 1)}
+            "radius": round(min(0.25, 0.6 * r / max(1, min(w, h))), 3), "rotation": round(float(ang), 1), "sil": sil}
 
 
 def text_thumb(rgb, box, max_w=240):
