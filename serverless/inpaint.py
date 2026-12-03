@@ -17,12 +17,27 @@ def _get_lama():
     return _lama["m"]
 
 
-def find_masks(img, foreground):
+def find_masks(img, foreground, keep=None):
     """Text boxes (OCR, any language) and the foreground: whatever stands out from the backdrop (people, products, a coin...).
     No list of object names: the foreground model decides what is an object and what is the backdrop."""
     import template_models as TM
     words = TM.ocr(img)
     fg = foreground(img)
+    W, H = img.size
+    kb = [(k[0] * W, k[1] * H, (k[0] + k[2]) * W, (k[1] + k[3]) * H) for k in (keep or []) if isinstance(k, (list, tuple)) and len(k) == 4]
+    if kb:
+        # Places the user gives no photo for stay as they are in the template: no object, no print on it is erased there.
+        import cv2
+        words = [w for w in words if not any(b[0] <= (w["box"][0] + w["box"][2]) / 2 <= b[2] and b[1] <= (w["box"][1] + w["box"][3]) / 2 <= b[3] for b in kb)]
+        if fg is not None and fg.any():
+            n, lab = cv2.connectedComponents(fg.astype(np.uint8), connectivity=8)
+            fg = fg.copy()
+            for i in range(1, n):
+                comp = lab == i
+                area = int(comp.sum())
+                inside = sum(int(comp[int(b[1]):int(b[3]), int(b[0]):int(b[2])].sum()) for b in kb)
+                if area and inside / area > 0.35:
+                    fg[comp] = False
     masks = [fg] if fg is not None and fg.any() else []
     # logos and brand marks are flat graphics, so the foreground model often misses them: ask the detector for them by name
     for d in TM.detect(img, "a logo. a watermark. a brand mark.", 0.25, 0.2):
@@ -229,14 +244,14 @@ def lama_fill(img, mask):
     return _get_lama()(img, Image.fromarray(mask)).convert("RGB").crop((0, 0, img.width, img.height))
 
 
-def clean(img, foreground, max_side=1536, passes=2, filler="sdxl"):
+def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None):
     """Returns (clean_picture, mask_picture, info). Text, logos and objects are erased and filled by an inpainting model;
     everything outside the erased area stays exactly as it was. A second pass looks again for anything left over."""
     img = img.convert("RGB")
     img.thumbnail((max_side, max_side))
     cur, total, info = img, None, {"text_boxes": 0, "objects": [], "filler": filler}
     for _ in range(passes):
-        words, masks = find_masks(cur, foreground)
+        words, masks = find_masks(cur, foreground, keep)
         if not words and not masks:
             break
         mask = build_mask(cur, words, masks)
