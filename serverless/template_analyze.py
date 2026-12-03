@@ -584,6 +584,10 @@ def analyze(img):
             blocks.remove(b)
             if all(iou(tb, l["box"]) <= 0.5 for l in logos):
                 logos.append({"kind": "logo", "score": 1.0, "box": tb, "tile": True})
+    # a "logo" box that holds several lines of text is a block of text the finder took for a watermark: it is text, not a logo
+    def _lines_in(l):
+        return sum(len(b["lines"]) for b in blocks if inside_frac(b["box"], l["box"]) > 0.6 and not b.get("on_object"))
+    logos = [l for l in logos if l.get("tile") or _lines_in(l) < 4]
     plated = [b for b in blocks if not b.get("noplate") and find_plate(rgb, b["box"])]
     def around(b):
         x0, y0, x1, y1 = b["box"]
