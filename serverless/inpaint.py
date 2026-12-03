@@ -311,16 +311,27 @@ def _extract_objects(img, foreground, keep):
         cnts, _ = cv2.findContours(comp.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         solid = np.zeros((H, W), np.uint8)
         cv2.drawContours(solid, cnts, -1, 255, thickness=-1)             # no holes inside the object
+        solid = cv2.morphologyEx(solid, cv2.MORPH_CLOSE, np.ones((15, 15), np.uint8))      # no notches along the edge
+        solid = cv2.morphologyEx(solid, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
         ys, xs = np.where(solid > 0)
         x0, x1, y0, y1 = int(xs.min()), int(xs.max()) + 1, int(ys.min()), int(ys.max()) + 1
         crop = img.crop((x0, y0, x1, y1))
         mc = solid[y0:y1, x0:x1]
         hole = np.zeros(mc.shape, bool)
+        obj_area = float((mc > 0).sum())
+        hsv_all = cv2.cvtColor(arr, cv2.COLOR_RGB2HSV)
         for b in marks:
             cx, cy = int((b[0] + b[2]) / 2), int((b[1] + b[3]) / 2)
+            if (b[2] - b[0]) * (b[3] - b[1]) > 0.25 * obj_area:          # a mark as big as the object is not a print (shading, edges)
+                continue
             if 0 <= cy < H and 0 <= cx < W and solid[cy, cx] > 0 and _strong(img, b):
-                hole |= _ink(img, b)[y0:y1, x0:x1]
-        hole = cv2.dilate(hole.astype(np.uint8) * 255, np.ones((11, 11), np.uint8)) > 0
+                ink = _ink(img, b)
+                # real print is coloured or dark; the faint grey shading of the surface is not
+                col = (hsv_all[..., 1] > 70) | (arr.astype(np.int32).sum(axis=2) < 3 * 150)
+                hole |= (ink & col)[y0:y1, x0:x1]
+        k_h = max(13, int(0.045 * max(x1 - x0, y1 - y0)) | 1)
+        hole = cv2.dilate(hole.astype(np.uint8) * 255, np.ones((k_h, k_h), np.uint8)) > 0     # wide: tiles have soft edges and glow
+        hole &= mc > 0
         if hole.any():
             try:
                 filled = np.asarray(lama_fill(crop, (hole * 255).astype(np.uint8)), np.uint8)
@@ -331,7 +342,7 @@ def _extract_objects(img, foreground, keep):
             pix[hole] = filled[hole]
         else:
             pix = np.asarray(crop, np.uint8).copy()
-        alpha = cv2.GaussianBlur(mc, (0, 0), 1.2)
+        alpha = cv2.GaussianBlur(mc, (0, 0), 1.6)
         out.append({"box": [x0, y0, x1, y1], "image": Image.fromarray(np.dstack([pix, alpha]).astype(np.uint8), "RGBA")})
     return out
 
