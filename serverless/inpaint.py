@@ -42,6 +42,8 @@ def find_masks(img, foreground, keep=None):
     # logos and brand marks are flat graphics, so the foreground model often misses them: ask the detector for them by name
     for d in TM.detect(img, "a logo. a watermark. a brand mark.", 0.25, 0.2):
         x0, y0, x1, y1 = [int(v) for v in d["box"]]
+        if any(b[0] <= (x0 + x1) / 2 <= b[2] and b[1] <= (y0 + y1) / 2 <= b[3] for b in kb):
+            continue
         if (x1 - x0) * (y1 - y0) < 0.25 * img.width * img.height:
             m = np.zeros((img.height, img.width), bool)
             m[max(0, y0):y1, max(0, x0):x1] = True
@@ -255,6 +257,10 @@ def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None):
         if not words and not masks:
             break
         mask = build_mask(cur, words, masks)
+        for k in (keep or []):                       # a place the user gives no photo for is never touched, whatever else found something in it
+            if isinstance(k, (list, tuple)) and len(k) == 4:
+                cw, ch = cur.size
+                mask[int(k[1] * ch):int((k[1] + k[3]) * ch) + 1, int(k[0] * cw):int((k[0] + k[2]) * cw) + 1] = 0
         total = mask if total is None else np.maximum(total, mask)
         filled = None
         # A flat backdrop (one colour or a soft gradient) is filled with just the smooth backdrop: a model would invent dark patches in it.
