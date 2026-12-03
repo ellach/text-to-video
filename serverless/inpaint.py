@@ -42,7 +42,7 @@ def _ink(img, box, pad=6):
     ring[max(0, y0 - Y0):y1 - Y0, max(0, x0 - X0):x1 - X0] = False
     ref = np.median(outer[ring], axis=0) if ring.sum() > 20 else np.median(outer.reshape(-1, 3), axis=0)
     m = np.zeros((H, W), bool)
-    m[max(0, y0):y1, max(0, x0):x1] = (np.abs(a[max(0, y0):y1, max(0, x0):x1] - ref).sum(axis=2) > 28)
+    m[max(0, y0):y1, max(0, x0):x1] = (np.abs(a[max(0, y0):y1, max(0, x0):x1] - ref).sum(axis=2) > 70)
     return m
 
 
