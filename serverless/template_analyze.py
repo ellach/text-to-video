@@ -235,7 +235,8 @@ def text_style(rgb, block):
                     px_ = box_rgb[:, a_:b_][m_].astype(np.float32)
                     d_ = np.linalg.norm(px_ - bg, axis=1)
                     parts.append(np.median(px_[d_ >= np.percentile(d_, 55)], axis=0))
-            if len(parts) >= 3 and max(float(np.abs(parts[i] - parts[j]).sum()) for i in range(len(parts)) for j in range(i)) > 55:
+            chroma_ = lambda c: c - c.mean()                           # white to dark is a different thing printed beside the text, not a colour gradient
+            if len(parts) >= 3 and max(float(np.abs(chroma_(parts[i]) - chroma_(parts[j])).sum()) for i in range(len(parts)) for j in range(i)) > 55:
                 gradient = [hexc(parts[0]), hexc(parts[len(parts) // 2]), hexc(parts[-1])]
         # halo: colours in a thin band around the letters compared with the backdrop further away
         reg = rgb[Y0:Y1, X0:X1]
