@@ -282,6 +282,60 @@ def lama_fill(img, mask):
     return _get_lama()(img, Image.fromarray(mask)).convert("RGB").crop((0, 0, img.width, img.height))
 
 
+def _extract_objects(img, foreground, keep):
+    """The objects of the template that stay (the box): each one cut out of the ORIGINAL picture with its alpha, the printed text and
+    logos on it removed (its embossed details stay). They are given back as layers; the background itself has them erased."""
+    import cv2
+    import template_models as TM
+    W, H = img.size
+    kb = [(int(k[0] * W), int(k[1] * H), int((k[0] + k[2]) * W), int((k[1] + k[3]) * H)) for k in (keep or []) if isinstance(k, (list, tuple)) and len(k) == 4]
+    fg = foreground(img)
+    if not kb or fg is None or not fg.any():
+        return []
+    n, lab = cv2.connectedComponents(fg.astype(np.uint8), connectivity=8)
+    comps = []
+    for i in range(1, n):
+        comp = lab == i
+        area = int(comp.sum())
+        if area < 0.01 * W * H:
+            continue
+        inside = sum(int(comp[b[1]:b[3], b[0]:b[2]].sum()) for b in kb)
+        if inside / area > 0.35:
+            comps.append(comp)
+    if not comps:
+        return []
+    marks = [w["box"] for w in TM.ocr(img)] + [d["box"] for d in TM.detect(img, "a logo. a watermark. a brand mark.", 0.25, 0.2)]
+    arr = np.asarray(img)
+    out = []
+    for comp in comps:
+        cnts, _ = cv2.findContours(comp.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        solid = np.zeros((H, W), np.uint8)
+        cv2.drawContours(solid, cnts, -1, 255, thickness=-1)             # no holes inside the object
+        ys, xs = np.where(solid > 0)
+        x0, x1, y0, y1 = int(xs.min()), int(xs.max()) + 1, int(ys.min()), int(ys.max()) + 1
+        crop = img.crop((x0, y0, x1, y1))
+        mc = solid[y0:y1, x0:x1]
+        hole = np.zeros(mc.shape, bool)
+        for b in marks:
+            cx, cy = int((b[0] + b[2]) / 2), int((b[1] + b[3]) / 2)
+            if 0 <= cy < H and 0 <= cx < W and solid[cy, cx] > 0 and _strong(img, b):
+                hole |= _ink(img, b)[y0:y1, x0:x1]
+        hole = cv2.dilate(hole.astype(np.uint8) * 255, np.ones((11, 11), np.uint8)) > 0
+        if hole.any():
+            try:
+                filled = np.asarray(lama_fill(crop, (hole * 255).astype(np.uint8)), np.uint8)
+            except Exception as e:                                          # no LaMa: the surface colour around
+                print("lama skipped for the object:", repr(e)[:200], flush=True)
+                filled = np.clip(np.asarray(smooth_backdrop(crop, (hole * 255).astype(np.uint8)), np.float32), 0, 255).astype(np.uint8)
+            pix = np.asarray(crop, np.uint8).copy()
+            pix[hole] = filled[hole]
+        else:
+            pix = np.asarray(crop, np.uint8).copy()
+        alpha = cv2.GaussianBlur(mc, (0, 0), 1.2)
+        out.append({"box": [x0, y0, x1, y1], "image": Image.fromarray(np.dstack([pix, alpha]).astype(np.uint8), "RGBA")})
+    return out
+
+
 def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None):
     """Returns (clean_picture, mask_picture, info). Text, logos and objects are erased and filled by an inpainting model;
     everything outside the erased area stays exactly as it was. A second pass looks again for anything left over."""
@@ -289,6 +343,14 @@ def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None):
     img = img.convert("RGB")
     img.thumbnail((max_side, max_side))
     cur, total, info = img, None, {"text_boxes": 0, "objects": [], "filler": filler}
+    # Places that stay (the user gives no photo for them) are cut out as layers first; then EVERYTHING is erased from the background.
+    kept_objects = []
+    if keep:
+        try:
+            kept_objects = _extract_objects(img, foreground, keep)
+        except Exception as e:
+            print("object extraction failed:", repr(e)[:300], flush=True)
+    keep = None
     for _ in range(passes):
         words, masks, fine = find_masks(cur, foreground, keep)
         if not words and not masks and not fine:
@@ -349,4 +411,5 @@ def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None):
         info["objects"] += [int(m.sum()) for m in masks]
     if total is None:
         total = np.zeros((img.height, img.width), np.uint8)
+    info["_objects"] = kept_objects
     return cur, Image.fromarray(total), info

@@ -427,7 +427,13 @@ def run_adedit(inp):
         im.convert("RGB").save(buf, "JPEG", quality=92)
         return base64.b64encode(buf.getvalue()).decode()
 
-    return {"steps": [jpg(mask)], "image_base64": jpg(out), "width": out.width, "height": out.height, "info": info, "seconds": round(time.time() - t0, 1)}
+    objs = []
+    for o in info.pop("_objects", []):
+        b = io.BytesIO()
+        o["image"].save(b, "PNG", optimize=True)
+        x0, y0, x1, y1 = o["box"]
+        objs.append({"x": x0 / out.width, "y": y0 / out.height, "w": (x1 - x0) / out.width, "h": (y1 - y0) / out.height, "image_base64": base64.b64encode(b.getvalue()).decode()})
+    return {"steps": [jpg(mask)], "image_base64": jpg(out), "objects": objs, "width": out.width, "height": out.height, "info": info, "seconds": round(time.time() - t0, 1)}
 
 
 def free_volume_space():
