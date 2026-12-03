@@ -303,21 +303,8 @@ def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None):
                 near = cv2.dilate(mb, np.ones((9, 9), np.uint8)).astype(bool)
                 n_c, lab = cv2.connectedComponents(mb, connectivity=8)
                 cp = np.asarray(cur, np.float32)
-                kbx = [(k[0] * cur.width, k[1] * cur.height, (k[0] + k[2]) * cur.width, (k[1] + k[3]) * cur.height) for k in (keep or []) if isinstance(k, (list, tuple)) and len(k) == 4]
-                pf = None
                 for ci in range(1, n_c):
                     comp = lab == ci
-                    ys_, xs_ = np.where(comp)
-                    cx_, cy_ = xs_.mean(), ys_.mean()
-                    if any(b[0] <= cx_ <= b[2] and b[1] <= cy_ <= b[3] for b in kbx):
-                        # a hole on a surface that stays (the box): copy real pieces of that surface into it, so its pattern is not lost
-                        try:
-                            if pf is None:
-                                pf = np.clip(np.asarray(patch_fill(cur, mask), np.float32), 0, 255).astype(np.uint8)
-                            filled[comp] = pf[comp]
-                        except Exception as e:
-                            print("patch fill skipped:", repr(e)[:200], flush=True)
-                        continue
                     ring = cv2.dilate(comp.astype(np.uint8), np.ones((45, 45), np.uint8)).astype(bool) & ~near
                     if ring.sum() > 200 and cp[ring].std(axis=0).mean() < 12:
                         filled[comp] = sm[comp].astype(np.uint8)
