@@ -549,7 +549,7 @@ def analyze(img):
             for b in blocks:
                 b.pop("noplate", None)
     # A near-square coloured tile with a word on it is a logo (a brand tile), not a button or label (those are wide): its box is the tile.
-    for b in ([] if rl else list(blocks)):
+    for b in list(blocks):
         pl = find_plate(rgb, b["box"])
         if not pl:
             continue
