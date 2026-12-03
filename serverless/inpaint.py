@@ -30,6 +30,22 @@ def _strong(img, box):
     return bool(lum.std() > 28 or np.percentile(hsv[..., 1], 90) > 110 or (lum.max() - lum.min()) > 110)
 
 
+def _ink(img, box, pad=6):
+    """Only the pixels of a printed mark (text, logo tile) inside its box: those that differ strongly from the surface around the box.
+    Everything else in the box (a pattern, the surface) is left alone."""
+    a = np.asarray(img.convert("RGB")).astype(np.float32)
+    H, W = a.shape[:2]
+    x0, y0, x1, y1 = [int(v) for v in box]
+    X0, Y0, X1, Y1 = max(0, x0 - pad), max(0, y0 - pad), min(W, x1 + pad), min(H, y1 + pad)
+    outer = a[Y0:Y1, X0:X1]
+    ring = np.ones(outer.shape[:2], bool)
+    ring[max(0, y0 - Y0):y1 - Y0, max(0, x0 - X0):x1 - X0] = False
+    ref = np.median(outer[ring], axis=0) if ring.sum() > 20 else np.median(outer.reshape(-1, 3), axis=0)
+    m = np.zeros((H, W), bool)
+    m[max(0, y0):y1, max(0, x0):x1] = (np.abs(a[max(0, y0):y1, max(0, x0):x1] - ref).sum(axis=2) > 60)
+    return m
+
+
 def find_masks(img, foreground, keep=None):
     """Text boxes (OCR, any language) and the foreground: whatever stands out from the backdrop (people, products, a coin...).
     No list of object names: the foreground model decides what is an object and what is the backdrop."""
@@ -37,11 +53,16 @@ def find_masks(img, foreground, keep=None):
     words = TM.ocr(img)
     fg = foreground(img)
     W, H = img.size
+    fine = []
     kb = [(k[0] * W, k[1] * H, (k[0] + k[2]) * W, (k[1] + k[3]) * H) for k in (keep or []) if isinstance(k, (list, tuple)) and len(k) == 4]
     if kb:
         # Places the user gives no photo for stay as they are in the template: no object, no print on it is erased there.
         import cv2
-        words = [w for w in words if not (any(b[0] <= (w["box"][0] + w["box"][2]) / 2 <= b[2] and b[1] <= (w["box"][1] + w["box"][3]) / 2 <= b[3] for b in kb) and not _strong(img, w["box"]))]
+        inside = lambda bx: any(b[0] <= (bx[0] + bx[2]) / 2 <= b[2] and b[1] <= (bx[1] + bx[3]) / 2 <= b[3] for b in kb)
+        for w in words:
+            if inside(w["box"]) and _strong(img, w["box"]):
+                fine.append(_ink(img, w["box"]))
+        words = [w for w in words if not inside(w["box"])]
         if fg is not None and fg.any():
             n, lab = cv2.connectedComponents(fg.astype(np.uint8), connectivity=8)
             fg = fg.copy()
@@ -55,13 +76,15 @@ def find_masks(img, foreground, keep=None):
     # logos and brand marks are flat graphics, so the foreground model often misses them: ask the detector for them by name
     for d in TM.detect(img, "a logo. a watermark. a brand mark.", 0.25, 0.2):
         x0, y0, x1, y1 = [int(v) for v in d["box"]]
-        if any(b[0] <= (x0 + x1) / 2 <= b[2] and b[1] <= (y0 + y1) / 2 <= b[3] for b in kb) and not _strong(img, d["box"]):
+        if any(b[0] <= (x0 + x1) / 2 <= b[2] and b[1] <= (y0 + y1) / 2 <= b[3] for b in kb):
+            if _strong(img, d["box"]):
+                fine.append(_ink(img, d["box"]))
             continue
         if (x1 - x0) * (y1 - y0) < 0.25 * img.width * img.height:
             m = np.zeros((img.height, img.width), bool)
             m[max(0, y0):y1, max(0, x0):x1] = True
             masks.append(m)
-    return words, masks
+    return words, masks, fine
 
 
 def build_mask(img, words, masks, grow=0.012):
@@ -262,14 +285,17 @@ def lama_fill(img, mask):
 def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None):
     """Returns (clean_picture, mask_picture, info). Text, logos and objects are erased and filled by an inpainting model;
     everything outside the erased area stays exactly as it was. A second pass looks again for anything left over."""
+    import cv2
     img = img.convert("RGB")
     img.thumbnail((max_side, max_side))
     cur, total, info = img, None, {"text_boxes": 0, "objects": [], "filler": filler}
     for _ in range(passes):
-        words, masks = find_masks(cur, foreground, keep)
-        if not words and not masks:
+        words, masks, fine = find_masks(cur, foreground, keep)
+        if not words and not masks and not fine:
             break
         mask = build_mask(cur, words, masks)
+        for fm in fine:                              # marks printed on a surface that stays: only their own pixels (a few px wider), nothing around
+            mask = np.maximum(mask, cv2.dilate(fm.astype(np.uint8) * 255, np.ones((7, 7), np.uint8)))
         total = mask if total is None else np.maximum(total, mask)
         filled = None
         # A flat backdrop (one colour or a soft gradient) is filled with just the smooth backdrop: a model would invent dark patches in it.
@@ -303,9 +329,14 @@ def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None):
                 near = cv2.dilate(mb, np.ones((9, 9), np.uint8)).astype(bool)
                 n_c, lab = cv2.connectedComponents(mb, connectivity=8)
                 cp = np.asarray(cur, np.float32)
+                kbx = [(k[0] * cur.width, k[1] * cur.height, (k[0] + k[2]) * cur.width, (k[1] + k[3]) * cur.height) for k in (keep or []) if isinstance(k, (list, tuple)) and len(k) == 4]
                 for ci in range(1, n_c):
                     comp = lab == ci
                     ring = cv2.dilate(comp.astype(np.uint8), np.ones((45, 45), np.uint8)).astype(bool) & ~near
+                    ys_, xs_ = np.where(comp)
+                    if any(b[0] <= xs_.mean() <= b[2] and b[1] <= ys_.mean() <= b[3] for b in kbx):
+                        filled[comp] = sm[comp].astype(np.uint8)           # a small hole on a surface that stays: the surface colour
+                        continue
                     if ring.sum() > 200 and cp[ring].std(axis=0).mean() < 12:
                         filled[comp] = sm[comp].astype(np.uint8)
             except Exception as e:                      # fall back to LaMa instead of failing the ad
