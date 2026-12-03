@@ -515,6 +515,19 @@ def analyze(img):
             vlm_name = VLM.VLM_ID
     except Exception as e:
         print("[analyze] vlm skipped:", repr(e)[:200], flush=True)
+    blocks0, logos0 = list(blocks), list(logos)
+    if rl:
+        # A small model can be wrong: never let it remove text. A "logo" verdict counts only for a small, short item, and when it calls
+        # many of the texts logos (or leaves nothing), its answers are not used at all.
+        n_logo = sum(1 for i in range(len(blocks)) if rl.get(i) == "logo")
+        if blocks and n_logo > max(1, 0.34 * len(blocks)):
+            print("[analyze] vlm called", n_logo, "of", len(blocks), "texts logos: ignored", flush=True)
+            rl = {k: v for k, v in rl.items() if k >= 1000}
+        else:
+            for i, b in enumerate(blocks):
+                bw_, bh_ = b["box"][2] - b["box"][0], b["box"][3] - b["box"][1]
+                if rl.get(i) == "logo" and (bw_ * bh_ > 0.04 * W * H or len(b["lines"]) > 2):
+                    rl[i] = "other"
     if rl:
         keep_logos = [l for j, l in enumerate(logos) if rl.get(1000 + j) != "other"]      # a glow, a shadow or a photo part taken for a logo
         for i, b in list(enumerate(blocks)):
@@ -531,6 +544,10 @@ def analyze(img):
             elif role not in ("button", "label"):
                 b["noplate"] = True                                                         # plain text never gets a copied shape
         logos = keep_logos
+        if not blocks:                                   # never leave the layout without a text place
+            blocks, logos, rl = blocks0, logos0, None
+            for b in blocks:
+                b.pop("noplate", None)
     # A near-square coloured tile with a word on it is a logo (a brand tile), not a button or label (those are wide): its box is the tile.
     for b in ([] if rl else list(blocks)):
         pl = find_plate(rgb, b["box"])
