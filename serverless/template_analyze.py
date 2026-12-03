@@ -495,6 +495,8 @@ def analyze(img):
     objs = detect(img)
     people = sorted([o for o in objs if o["kind"] == "person"], key=lambda o: -((o["box"][2] - o["box"][0]) * (o["box"][3] - o["box"][1])))[:1]
     prods = [o for o in objs if o["kind"] == "product"]
+    def on_prod(b):                                 # a mark printed on a product (the box): with the box kept as a layer it is a text place for the user
+        return any(inside_frac(b["box"], o["box"]) > 0.5 for o in prods)
     logos = [o for o in objs if o["kind"] == "logo"]
     # the logo finder is asked the way the eraser asks it too (flat brand marks are often missed otherwise)
     import template_models as TM
@@ -535,7 +537,10 @@ def analyze(img):
             if not role:
                 continue
             b["role_vlm"] = role
-            if role == "logo":                                                              # a brand name / tile: the logo place is its box
+            if on_prod(b):
+                b["noplate"] = True
+                b["on_object"] = True
+            elif role == "logo":                                                            # a brand name / tile: the logo place is its box
                 pl = find_plate(rgb, b["box"])
                 tb = [pl["x"] * W, pl["y"] * H, (pl["x"] + pl["w"]) * W, (pl["y"] + pl["h"]) * H] if pl else list(b["box"])
                 blocks.remove(b)
@@ -550,6 +555,10 @@ def analyze(img):
                 b.pop("noplate", None)
     # A near-square coloured tile with a word on it is a logo (a brand tile), not a button or label (those are wide): its box is the tile.
     for b in list(blocks):
+        if on_prod(b):
+            b["noplate"] = True
+            b["on_object"] = True
+            continue
         pl = find_plate(rgb, b["box"])
         if not pl:
             continue
@@ -566,11 +575,11 @@ def analyze(img):
         pw, ph = (x1 - x0) * 0.35, (y1 - y0) * 0.8
         return [x0 - pw, y0 - ph, x1 + pw, y1 + ph]
     logos = [l for l in logos if not any(inside_frac(l["box"], around(b)) > 0.6 for b in plated)]
-    blocks = [b for b in blocks if b in plated or not any(inside_frac(b["box"], l["box"]) > 0.6 for l in logos)]   # words inside a logo are the logo
+    blocks = [b for b in blocks if b in plated or b.get("on_object") or not any(inside_frac(b["box"], l["box"]) > 0.6 for l in logos)]   # words inside a logo are the logo
     # Text or logos that sit ON a product or the person are packaging and clothing prints, not part of the layout.
     things = people + prods
     # (a text on a solid label/button is a message even when it sits over the person or products)
-    blocks = [b for b in blocks if not any(inside_frac(b["box"], o["box"]) > 0.5 for o in things) or b in plated]
+    blocks = [b for b in blocks if not any(inside_frac(b["box"], o["box"]) > 0.5 for o in people) or b in plated]
     logos = [l for l in logos if not any(inside_frac(l["box"], o["box"]) > 0.5 for o in things)]
     # a "logo" that is really a piece of text (a big headline taken for a logo) is text
     logos = [l for l in logos if not any(inside_frac(l["box"], b["box"]) > 0.5 or iou(l["box"], b["box"]) > 0.4 for b in blocks)]
@@ -673,7 +682,7 @@ def analyze(img):
         plate = None if s_["b"].get("noplate") else find_plate(rgb, s_["b"]["box"])
         weight = 800 if s_["lh"] > 0.07 else 700 if s_["st"]["ink"] > 0.2 else 500
         layers.append({"type": "text", "slot": i, "role": "slot", "x": fx(x0), "y": fy(y0), "w": fx(x1 - x0), "h": fy(y1 - y0),
-                       "color": s_["st"]["color"], "align": s_["st"]["align"], "weight": weight,
+                       "color": "#1f2937" if s_["b"].get("on_object") else s_["st"]["color"], "on_object": bool(s_["b"].get("on_object")), "align": s_["st"]["align"], "weight": weight,
                        "fontSize": round(s_["lh"] * 1.05, 4), "uppercase": False, "lines": s_["n"], "gradient": s_["st"].get("gradient"), "fx": s_["st"].get("fx"), "thumb": text_thumb(rgb, s_["b"]["box"]),
                        "plate": plate, "plate_icon": plate_icon(rgb, plate, s_["b"]["box"]) if plate else None, "rotation": (plate or {}).get("rotation", 0)})
 
