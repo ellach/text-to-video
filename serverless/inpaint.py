@@ -42,7 +42,7 @@ def _ink(img, box, pad=6):
     ring[max(0, y0 - Y0):y1 - Y0, max(0, x0 - X0):x1 - X0] = False
     ref = np.median(outer[ring], axis=0) if ring.sum() > 20 else np.median(outer.reshape(-1, 3), axis=0)
     m = np.zeros((H, W), bool)
-    m[max(0, y0):y1, max(0, x0):x1] = (np.abs(a[max(0, y0):y1, max(0, x0):x1] - ref).sum(axis=2) > 60)
+    m[max(0, y0):y1, max(0, x0):x1] = (np.abs(a[max(0, y0):y1, max(0, x0):x1] - ref).sum(axis=2) > 28)
     return m
 
 
@@ -295,7 +295,7 @@ def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None):
             break
         mask = build_mask(cur, words, masks)
         for fm in fine:                              # marks printed on a surface that stays: only their own pixels (a few px wider), nothing around
-            mask = np.maximum(mask, cv2.dilate(fm.astype(np.uint8) * 255, np.ones((7, 7), np.uint8)))
+            mask = np.maximum(mask, cv2.dilate(fm.astype(np.uint8) * 255, np.ones((17, 17), np.uint8)))
         total = mask if total is None else np.maximum(total, mask)
         filled = None
         # A flat backdrop (one colour or a soft gradient) is filled with just the smooth backdrop: a model would invent dark patches in it.
