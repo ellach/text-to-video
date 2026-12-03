@@ -119,7 +119,12 @@ def _add_shadows(img, m):
     if ring.sum() < 100:
         return m
     ref = float(np.median(lum[ring]))
-    cand = (near & (m == 0) & (lum < ref - 10)).astype(np.uint8)
+    # a shadow is the backdrop's own colour, only darker: a different colour (a dark door, a plant) is part of the picture, not a shadow
+    px = np.asarray(img, np.float32)
+    chroma = px / (px.sum(axis=2, keepdims=True) + 1.0)
+    ref_c = np.median(chroma[ring], axis=0)
+    same = np.abs(chroma - ref_c).sum(axis=2) < 0.10
+    cand = (near & (m == 0) & (lum < ref - 10) & same).astype(np.uint8)
     cand = cv2.morphologyEx(cand, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
     n, lab = cv2.connectedComponents(np.maximum(cand, (m > 0).astype(np.uint8)))
     touching = set(np.unique(lab[m > 0])) - {0}

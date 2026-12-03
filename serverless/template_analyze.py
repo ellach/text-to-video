@@ -594,7 +594,20 @@ def analyze(img):
     # Text or logos that sit ON a product or the person are packaging and clothing prints, not part of the layout.
     things = people + prods
     # (a text on a solid label/button is a message even when it sits over the person or products)
-    blocks = [b for b in blocks if not any(inside_frac(b["box"], o["box"]) > 0.5 for o in people) or b in plated]
+    # (the person's exact outline decides, not its box: a headline above the shoulders sits inside the box but not on the person)
+    pmask = None
+    if people:
+        try:
+            pmask = sam_masks_for_boxes(rgb, [people[0]["box"]])[0]
+        except Exception as e:
+            print("person outline skipped:", repr(e)[:150], flush=True)
+    def on_person(b):
+        if pmask is not None:
+            x0, y0, x1, y1 = [int(v) for v in b["box"]]
+            seg = pmask[max(0, y0):y1, max(0, x0):x1]
+            return seg.size > 0 and float(seg.mean()) > 0.5
+        return any(inside_frac(b["box"], o["box"]) > 0.5 for o in people)
+    blocks = [b for b in blocks if not on_person(b) or b in plated]
     logos = [l for l in logos if not any(inside_frac(l["box"], o["box"]) > 0.5 for o in things)]
     # a "logo" that is really a piece of text (a big headline taken for a logo) is text
     logos = [l for l in logos if not any(inside_frac(l["box"], b["box"]) > 0.5 or iou(l["box"], b["box"]) > 0.4 for b in blocks)]
