@@ -90,6 +90,14 @@ def smooth_backdrop(img, mask, margin=0.05):
     w = (~bad).astype(np.float32)
     if w.sum() < 20:                      # almost everything is erased: use whatever is not erased
         w = (~m).astype(np.float32)
+    # Bright or very different objects that stay in the picture (a white button, a sticker) must not bleed into the fill:
+    # leave out clean pixels far from the typical backdrop colour, when enough of the picture remains.
+    typ = np.median(small[w > 0], axis=0) if (w > 0).any() else None
+    if typ is not None:
+        far = np.abs(small - typ).max(axis=2) > 70
+        w2 = w * (~far)
+        if w2.sum() > 0.3 * w.sum():
+            w = w2
     field = np.zeros_like(small)
     have = np.zeros((sh, sw), bool)
     for sigma in (2, 4, 8, 16, 32, 64):
