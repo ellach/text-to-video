@@ -504,8 +504,35 @@ def analyze(img):
             logos.append({"kind": "logo", "score": d["score"], "box": d["box"]})
     raw_logos = list(logos)
     # A text on a solid label/button is a message, and the label itself is not a logo (the logo finder often takes a black label for one).
+    # A vision-language model names what every found item is FOR; the rules below are the fallback when it is not available.
+    vlm_name = None
+    rl = None
+    try:
+        import template_vlm as VLM
+        items = [{"id": i, "box": b["box"], "kind": "text"} for i, b in enumerate(blocks)] + [{"id": 1000 + j, "box": l["box"], "kind": "logo"} for j, l in enumerate(logos)]
+        rl = VLM.roles(img, items)
+        if rl:
+            vlm_name = VLM.VLM_ID
+    except Exception as e:
+        print("[analyze] vlm skipped:", repr(e)[:200], flush=True)
+    if rl:
+        keep_logos = [l for j, l in enumerate(logos) if rl.get(1000 + j) != "other"]      # a glow, a shadow or a photo part taken for a logo
+        for i, b in list(enumerate(blocks)):
+            role = rl.get(i)
+            if not role:
+                continue
+            b["role_vlm"] = role
+            if role == "logo":                                                              # a brand name / tile: the logo place is its box
+                pl = find_plate(rgb, b["box"])
+                tb = [pl["x"] * W, pl["y"] * H, (pl["x"] + pl["w"]) * W, (pl["y"] + pl["h"]) * H] if pl else list(b["box"])
+                blocks.remove(b)
+                if all(iou(tb, l["box"]) <= 0.5 for l in keep_logos):
+                    keep_logos.append({"kind": "logo", "score": 1.0, "box": tb, "tile": True})
+            elif role not in ("button", "label"):
+                b["noplate"] = True                                                         # plain text never gets a copied shape
+        logos = keep_logos
     # A near-square coloured tile with a word on it is a logo (a brand tile), not a button or label (those are wide): its box is the tile.
-    for b in list(blocks):
+    for b in ([] if rl else list(blocks)):
         pl = find_plate(rgb, b["box"])
         if not pl:
             continue
@@ -516,7 +543,7 @@ def analyze(img):
             blocks.remove(b)
             if all(iou(tb, l["box"]) <= 0.5 for l in logos):
                 logos.append({"kind": "logo", "score": 1.0, "box": tb, "tile": True})
-    plated = [b for b in blocks if find_plate(rgb, b["box"])]
+    plated = [b for b in blocks if not b.get("noplate") and find_plate(rgb, b["box"])]
     def around(b):
         x0, y0, x1, y1 = b["box"]
         pw, ph = (x1 - x0) * 0.35, (y1 - y0) * 0.8
@@ -626,7 +653,7 @@ def analyze(img):
     styled.sort(key=lambda s_: (round(s_["cy"] * 40), s_["cx"]))
     for i, s_ in enumerate(styled[:8]):
         x0, y0, x1, y1 = s_["b"]["box"]
-        plate = find_plate(rgb, s_["b"]["box"])
+        plate = None if s_["b"].get("noplate") else find_plate(rgb, s_["b"]["box"])
         weight = 800 if s_["lh"] > 0.07 else 700 if s_["st"]["ink"] > 0.2 else 500
         layers.append({"type": "text", "slot": i, "role": "slot", "x": fx(x0), "y": fy(y0), "w": fx(x1 - x0), "h": fy(y1 - y0),
                        "color": s_["st"]["color"], "align": s_["st"]["align"], "weight": weight,
@@ -637,4 +664,4 @@ def analyze(img):
     aspect = "landscape" if ratio > 1.3 else "story" if ratio < 0.62 else "portrait" if ratio < 0.9 else "square"
     return {"aspect": aspect, "ratio": round(ratio, 4), "background": background, "gradient": stops, "layers": layers,
             "debug": debug_picture(rgb, layers, raw_blocks, raw_logos),
-            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}}
+            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}, "model": vlm_name}
