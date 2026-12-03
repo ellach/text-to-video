@@ -449,7 +449,31 @@ def plate_icon(rgb, plate, box):
             keep |= lab == i
     ys, xs = np.where(keep)
     if len(xs) < 40 or (xs.max() - xs.min()) > 0.5 * (px1 - px0):
-        return None
+        # The text finder often takes the arrows into the words' box. Then look INSIDE the box: marks at its two ends that are set
+        # apart from the words by a gap as wide as the letters are high (a letter gap is much smaller) are icons.
+        d = np.zeros((H, W), bool)
+        d[max(py0, by0 - pad):min(py1, by1 + pad), max(px0, bx0 - pad):min(px1, bx1 + pad)] = diff[max(py0, by0 - pad):min(py1, by1 + pad), max(px0, bx0 - pad):min(px1, bx1 + pad)]
+        cols = np.where(d.any(axis=0))[0]
+        if len(cols) < 10:
+            return None
+        th = max(8, by1 - by0)
+        groups, st0 = [], cols[0]
+        for a, c in zip(cols[:-1], cols[1:]):
+            if c - a > 0.55 * th:
+                groups.append((st0, a)); st0 = c
+        groups.append((st0, cols[-1]))
+        if len(groups) < 2:
+            return None
+        pick = [g for g in (groups[0], groups[-1]) if g[1] - g[0] + 1 <= 1.6 * th]
+        if not pick or len(pick) == len(groups):
+            return None
+        k2 = np.zeros_like(d)
+        for g in pick:
+            k2[:, g[0]:g[1] + 1] = d[:, g[0]:g[1] + 1]
+        ys, xs = np.where(k2)
+        if len(xs) < 40:
+            return None
+        keep = k2
     b = [xs.min(), ys.min(), xs.max() + 1, ys.max() + 1]
     src = crop_png(rgb, keep, b)
     return {"x": round(b[0] / W, 4), "y": round(b[1] / H, 4), "w": round((b[2] - b[0]) / W, 4), "h": round((b[3] - b[1]) / H, 4), "src": src} if src else None
