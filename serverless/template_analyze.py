@@ -594,7 +594,11 @@ def analyze(img):
         x0, y0, x1, y1 = b["box"]
         pw, ph = (x1 - x0) * 0.35, (y1 - y0) * 0.8
         return [x0 - pw, y0 - ph, x1 + pw, y1 + ph]
-    logos = [l for l in logos if not any(inside_frac(l["box"], around(b)) > 0.6 for b in plated)]
+    def plate_box(b):
+        pl = find_plate(rgb, b["box"])
+        return [pl["x"] * W, pl["y"] * H, (pl["x"] + pl["w"]) * W, (pl["y"] + pl["h"]) * H] if pl else around(b)
+    # a "logo" lying on a button/label is the button; a badge stuck on the corner of the label is a logo of its own
+    logos = [l for l in logos if not any(inside_frac(l["box"], plate_box(b)) > 0.6 for b in plated)]
     blocks = [b for b in blocks if b in plated or b.get("on_object") or not any(inside_frac(b["box"], l["box"]) > 0.6 for l in logos)]   # words inside a logo are the logo
     # Text or logos that sit ON a product or the person are packaging and clothing prints, not part of the layout.
     things = people + prods
@@ -647,7 +651,7 @@ def analyze(img):
                 bx0, by0, bx1, by1 = b["box"]
                 vov = min(ly1, by1) - max(ly0, by0)
                 gap = max(0, bx0 - lx1, lx0 - bx1)
-                if vov > 0.6 * min(lhh, by1 - by0) and gap < 0.6 * lhh and (by1 - by0) <= 1.3 * lhh:
+                if vov > 0.6 * min(lhh, by1 - by0) and gap < 0.6 * lhh and (by1 - by0) <= 1.8 * lhh:
                     l["box"] = [min(lx0, bx0), min(ly0, by0), max(lx1, bx1), max(ly1, by1)]
                     blocks.remove(b)
                     lx0, ly0, lx1, ly1 = l["box"]
