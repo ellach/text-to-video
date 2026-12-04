@@ -517,7 +517,10 @@ def analyze(img):
     # something the person holds or wears (a bag, a hat) is part of the person's picture, not a separate product to replace
     prods = [o for o in prods if not any(inside_frac(o["box"], p["box"]) > 0.6 for p in people)]
     def on_prod(b):                                 # a mark printed on a product (the box): with the box kept as a layer it is a text place for the user
-        return any(inside_frac(b["box"], o["box"]) > 0.5 for o in prods)
+        return any(inside_frac(b["box"], o["box"]) > 0.5 and _area(o) >= 0.06 * W * H for o in prods)
+    _area = lambda o: (o["box"][2] - o["box"][0]) * (o["box"][3] - o["box"][1])
+    # a small object (a coin, a sticker) cannot hold a text: what is printed on it belongs to the object, it is no place for the user's words
+    blocks = [b for b in blocks if not any(inside_frac(b["box"], o["box"]) > 0.5 and _area(o) < 0.06 * W * H for o in prods)]
     logos = [o for o in objs if o["kind"] == "logo"]
     # the logo finder is asked the way the eraser asks it too (flat brand marks are often missed otherwise)
     import template_models as TM

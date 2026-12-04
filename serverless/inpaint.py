@@ -309,6 +309,10 @@ def _extract_objects(img, foreground, keep):
             comps.append(comp)
     if not comps:
         return []
+    def _host_area(cx, cy):          # the smallest kept place (a coin, a card) the mark lies in
+        a = [(b[2] - b[0]) * (b[3] - b[1]) for b in kb if b[0] <= cx <= b[2] and b[1] <= cy <= b[3]]
+        return min(a) if a else float(W * H)
+    _host_small = lambda cx, cy: _host_area(cx, cy) < 0.06 * W * H
     marks = [w["box"] for w in TM.ocr(img)] + [d["box"] for d in TM.detect(img, "a logo. a watermark. a brand mark.", 0.25, 0.2)]
     arr = np.asarray(img)
     out = []
@@ -329,7 +333,13 @@ def _extract_objects(img, foreground, keep):
             cx, cy = int((b[0] + b[2]) / 2), int((b[1] + b[3]) / 2)
             if (b[2] - b[0]) * (b[3] - b[1]) > 0.25 * obj_area:          # a mark as big as the object is not a print (shading, edges)
                 continue
-            if 0 <= cy < H and 0 <= cx < W and solid[cy, cx] > 0 and _strong(img, b):
+            if 0 <= cy < H and 0 <= cx < W and solid[cy, cx] > 0 and _host_small(cx, cy) and (b[2] - b[0]) * (b[3] - b[1]) < 0.7 * _host_area(cx, cy):
+                # a small object (a coin, a sticker): a mark on it is taken out whole, even when it is only embossed
+                bx0, by0, bx1, by1 = [int(v) for v in b]
+                whole = np.zeros((H, W), bool)
+                whole[max(0, by0):by1, max(0, bx0):bx1] = True
+                hole |= whole[y0:y1, x0:x1]
+            elif 0 <= cy < H and 0 <= cx < W and solid[cy, cx] > 0 and _strong(img, b):
                 ink = _ink(img, b)
                 # real print is coloured or dark; the faint grey shading of the surface is not
                 col = (hsv_all[..., 1] > 70) | (arr.astype(np.int32).sum(axis=2) < 3 * 150)
