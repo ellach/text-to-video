@@ -529,6 +529,45 @@ def analyze(img):
         if bw * bh < 0.25 * W * H and all(iou(d["box"], l["box"]) <= 0.5 for l in logos):
             logos.append({"kind": "logo", "score": d["score"], "box": d["box"]})
     raw_logos = list(logos)
+    # The whole template is looked at once by a vision-language model: every element with its kind. It decides what is a logo (a drawing),
+    # what is text (any words, even stylized), which pictures are photos to replace and which are the design's own artwork.
+    scene = None
+    try:
+        import template_vlm as VLMS
+        scene = VLMS.scene(img)
+    except Exception as e:
+        print("[analyze] scene skipped:", repr(e)[:200], flush=True)
+    scene_verdict = {}
+    if scene:
+        ia = lambda a, b: max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1])) / max(1.0, (a[2] - a[0]) * (a[3] - a[1]))   # share of a inside b
+        def top(box, kinds, th):
+            c = [(ia(box, e["box"]), e) for e in scene if e["type"] in kinds]
+            c = [t for t in c if t[0] > th]
+            return max(c, key=lambda t: t[0])[1] if c else None
+        for b in list(blocks):                      # words the model sees as a drawing (an emblem): a logo place
+            e = top(b["box"], ("logo", "text"), 0.5)
+            bw_, bh_ = b["box"][2] - b["box"][0], b["box"][3] - b["box"][1]
+            if e and e["type"] == "logo" and len(b["lines"]) <= 2 and bw_ * bh_ <= 0.1 * W * H:
+                blocks.remove(b)
+                logos.append({"kind": "logo", "score": 1.0, "box": list(b["box"]), "on_object": on_prod(b), "vlm": True})
+        for l in list(logos):                       # a "logo" box the model sees as words is no logo
+            if l.get("vlm"):
+                continue
+            if top(l["box"], ("text",), 0.6) and not top(l["box"], ("logo",), 0.3):
+                logos.remove(l)
+        for e in scene:                             # an emblem the detector missed
+            if e["type"] != "logo" or (e["box"][2] - e["box"][0]) * (e["box"][3] - e["box"][1]) > 0.2 * W * H:
+                continue
+            if any(ia(e["box"], l["box"]) > 0.4 or ia(l["box"], e["box"]) > 0.4 for l in logos):
+                continue
+            if top(e["box"], ("photo", "art"), 0.7) or any(ia(e["box"], b["box"]) > 0.5 for b in blocks):
+                continue
+            logos.append({"kind": "logo", "score": 0.5, "box": list(e["box"]), "vlm": True})
+        for key, o in [(("p", i), o) for i, o in enumerate(people)] + [(("q", i), o) for i, o in enumerate(prods)]:
+            c = [(iou(o["box"], e["box"]), e) for e in scene if e["type"] in ("photo", "art")]
+            c = [t for t in c if t[0] > 0.3]
+            if c:
+                scene_verdict[key] = max(c, key=lambda t: t[0])[1]["type"]
     # A text on a solid label/button is a message, and the label itself is not a logo (the logo finder often takes a black label for one).
     # A vision-language model names what every found item is FOR; the rules below are the fallback when it is not available.
     vlm_name = None
@@ -555,7 +594,7 @@ def analyze(img):
                 if rl.get(i) == "logo" and (bw_ * bh_ > 0.04 * W * H or len(b["lines"]) > 2):
                     rl[i] = "other"
     if rl:
-        keep_logos = [l for j, l in enumerate(logos) if rl.get(1000 + j) != "other"]      # a glow, a shadow or a photo part taken for a logo
+        keep_logos = [l for j, l in enumerate(logos) if rl.get(1000 + j) != "other" or l.get("vlm")]      # a glow, a shadow or a photo part taken for a logo
         for i, b in list(enumerate(blocks)):
             role = rl.get(i)
             if not role:
@@ -717,7 +756,7 @@ def analyze(img):
     try:
         import template_vlm as VLM2
         pv_items = [{"id": ("p", i), "box": o["box"]} for i, o in enumerate(people)] + [{"id": ("q", i), "box": o["box"]} for i, o in enumerate(prods)]
-        photo_verdict = VLM2.photo_roles(img, pv_items) or {}
+        photo_verdict = dict(scene_verdict) if scene_verdict else (VLM2.photo_roles(img, pv_items) or {})
     except Exception as e:
         print("[analyze] photo roles skipped:", repr(e)[:150], flush=True)
     def art_of(key):
@@ -758,4 +797,4 @@ def analyze(img):
     aspect = "landscape" if ratio > 1.3 else "story" if ratio < 0.62 else "portrait" if ratio < 0.9 else "square"
     return {"aspect": aspect, "ratio": round(ratio, 4), "background": background, "gradient": stops, "layers": layers,
             "debug": debug_picture(rgb, layers, raw_blocks, raw_logos),
-            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}, "model": vlm_name, "build": "wan-fix85"}
+            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}, "model": vlm_name, "build": "wan-fix86"}
