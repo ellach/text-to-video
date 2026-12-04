@@ -81,3 +81,24 @@ def roles(img, items):
         print("[vlm] failed:", repr(e)[:300], flush=True)
         return out or None
     return out
+
+
+def photo_roles(img, items):
+    """items: [{"id", "box"}] (people and products found in a template). Returns {id: "photo" | "art"}: a real photograph the advertiser
+    would replace with their own, or artwork that belongs to the template's design (coins, stickers, icons, illustrations, 3D renders).
+    Items it could not judge are left out (the caller then falls back to its own rule)."""
+    if not enabled() or not items:
+        return None
+    out = {}
+    try:
+        for it in items[:8]:
+            a = _ask(img, it["box"], "The red box marks one picture in an advertisement template. Is it a real photograph (of a person, a product, food, a place) "
+                     "that the advertiser would replace with their own photo, or is it decorative artwork that belongs to the design (a coin, sticker, icon, "
+                     "illustration, 3D render, pattern)? Answer with one word: photo or art.", 4)
+            w = _word(a, ("photo", "art"))
+            if w:
+                out[it["id"]] = w
+    except Exception as e:
+        print("[vlm] photo roles failed:", repr(e)[:300], flush=True)
+        return out or None
+    return out

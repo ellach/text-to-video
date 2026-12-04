@@ -706,18 +706,29 @@ def analyze(img):
         src = crop_png(rgb, m, box)
         if src:
             layers.append({"type": "decor", "kind": "decoration", "x": fx(box[0]), "y": fy(box[1]), "w": fx(box[2] - box[0]), "h": fy(box[3] - box[1]), "src": src})
-    for o in people:
+    # a vision-language model says, for each picture found, whether it is a photo to replace or artwork of the template's own design
+    photo_verdict = {}
+    try:
+        import template_vlm as VLM2
+        pv_items = [{"id": ("p", i), "box": o["box"]} for i, o in enumerate(people)] + [{"id": ("q", i), "box": o["box"]} for i, o in enumerate(prods)]
+        photo_verdict = VLM2.photo_roles(img, pv_items) or {}
+    except Exception as e:
+        print("[analyze] photo roles skipped:", repr(e)[:150], flush=True)
+    def art_of(key):
+        v = photo_verdict.get(key)
+        return {"art": v == "art"} if v else {}
+    for pi, o in enumerate(people):
         m = sam_masks_for_boxes(rgb, [o["box"]])[0]
         ys, xs = np.where(m)
         if len(xs):
             fill = float(m.sum()) / max(1.0, (xs.max() + 1 - xs.min()) * (ys.max() + 1 - ys.min()))
             o = {**o, "box": [xs.min(), ys.min(), xs.max() + 1, ys.max() + 1]}
-            layers.append(box_layer("person", o, frame="rounded" if fill > 0.88 else "cutout"))
+            layers.append(box_layer("person", o, frame="rounded" if fill > 0.88 else "cutout", **art_of(("p", pi))))
         else:
-            layers.append(box_layer("person", o, frame="rounded"))
-    for o in sorted(prods, key=lambda o: (round(o["box"][1] / H * 8), o["box"][0])):
+            layers.append(box_layer("person", o, frame="rounded", **art_of(("p", pi))))
+    for qi, o in sorted(enumerate(prods), key=lambda t: (round(t[1]["box"][1] / H * 8), t[1]["box"][0])):
         fr = find_plate(rgb, o["box"], limit=False) if not people else None      # a big coloured shape (a card) that holds the product
-        layers.append(box_layer("product", o, **({"frame_plate": fr} if fr and fr["w"] * fr["h"] > 0.5 * (o["box"][2] - o["box"][0]) * (o["box"][3] - o["box"][1]) / (W * H) else {})))
+        layers.append(box_layer("product", o, **art_of(("q", qi)), **({"frame_plate": fr} if fr and fr["w"] * fr["h"] > 0.5 * (o["box"][2] - o["box"][0]) * (o["box"][3] - o["box"][1]) / (W * H) else {})))
     for o in sorted(logos, key=lambda o: (o["box"][0] + o["box"][2]))[:3]:          # every logo place of the template, left to right
         layers.append(box_layer("logo", o, align="center", plate=None if o.get("tile") else find_plate(rgb, o["box"], limit=False)))
 
