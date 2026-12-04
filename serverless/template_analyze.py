@@ -561,7 +561,10 @@ def analyze(img):
             if not role:
                 continue
             b["role_vlm"] = role
-            if on_prod(b):
+            if on_prod(b) and role == "logo" and len(b["lines"]) <= 2:           # a brand mark printed or embossed on an object: a logo place, an image
+                blocks.remove(b)
+                keep_logos.append({"kind": "logo", "score": 1.0, "box": list(b["box"]), "on_object": True})
+            elif on_prod(b):
                 b["noplate"] = True
                 b["on_object"] = True
             elif role == "logo":                                                            # a brand name / tile: the logo place is its box
@@ -634,7 +637,7 @@ def analyze(img):
             return seg.size > 0 and float(seg.mean()) > 0.5
         return any(inside_frac(b["box"], o["box"]) > 0.5 for o in people)
     blocks = [b for b in blocks if not on_person(b) or b in plated]
-    logos = [l for l in logos if not any(inside_frac(l["box"], o["box"]) > 0.5 for o in things)]
+    logos = [l for l in logos if l.get("on_object") or not any(inside_frac(l["box"], o["box"]) > 0.5 for o in things)]
     # a "logo" that is really a piece of text (a big headline taken for a logo) is text
     logos = [l for l in logos if not any(inside_frac(l["box"], b["box"]) > 0.5 or iou(l["box"], b["box"]) > 0.4 for b in blocks)]
     # a short text in a top/bottom corner, outside any button, is the brand mark of the ad (an emblem with its word): a logo place, not a text
@@ -755,4 +758,4 @@ def analyze(img):
     aspect = "landscape" if ratio > 1.3 else "story" if ratio < 0.62 else "portrait" if ratio < 0.9 else "square"
     return {"aspect": aspect, "ratio": round(ratio, 4), "background": background, "gradient": stops, "layers": layers,
             "debug": debug_picture(rgb, layers, raw_blocks, raw_logos),
-            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}, "model": vlm_name, "build": "wan-fix84"}
+            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}, "model": vlm_name, "build": "wan-fix85"}
