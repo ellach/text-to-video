@@ -593,7 +593,9 @@ def analyze(img):
     # a "logo" box that holds several lines of text is a block of text the finder took for a watermark: it is text, not a logo
     def _lines_in(l):
         return sum(len(b["lines"]) for b in blocks if inside_frac(b["box"], l["box"]) > 0.6 and not b.get("on_object"))
-    logos = [l for l in logos if l.get("tile") or _lines_in(l) < 4]
+    def _big(l):
+        return (l["box"][2] - l["box"][0]) * (l["box"][3] - l["box"][1]) > 0.02 * W * H
+    logos = [l for l in logos if l.get("tile") or _lines_in(l) < (2 if _big(l) else 4)]      # a big box with two lines of words is a title, not a logo
     plated = [b for b in blocks if not b.get("noplate") and find_plate(rgb, b["box"])]
     def around(b):
         x0, y0, x1, y1 = b["box"]
