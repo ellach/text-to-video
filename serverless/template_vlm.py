@@ -10,7 +10,7 @@ import os
 
 import numpy as np
 
-VLM_ID = os.environ.get("VLM_ID", "Qwen/Qwen2-VL-7B-Instruct")
+VLM_ID = os.environ.get("VLM_ID", "Qwen/Qwen2-VL-2B-Instruct")
 VLM_FALLBACK = os.environ.get("VLM_FALLBACK", "Qwen/Qwen2-VL-2B-Instruct")      # used when the big model cannot load (memory, download)
 _m = {}
 TEXT_ROLES = ("headline", "subtitle", "body", "button", "label", "logo", "legal", "other")
@@ -123,7 +123,7 @@ def photo_roles(img, items):
 def scene(img, max_new=900):
     """The whole template, looked at once: every element with its kind and place.
     Returns [{"type": "text"|"logo"|"photo"|"art", "box": [x0,y0,x1,y1] in pixels}] or None when the model could not answer."""
-    if not enabled():
+    if not enabled() or os.environ.get("USE_SCENE", "0") != "1":      # off by default: it needs a big model (set VLM_ID and USE_SCENE=1)
         return None
     import re
     import torch
