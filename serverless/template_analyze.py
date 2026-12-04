@@ -410,6 +410,9 @@ def find_plate(rgb, box, limit=True):
     sil = None
     try:
         cnt = max(cnts, key=cv2.contourArea)
+        hull = cv2.convexHull(cnt)                      # a tag/arrow is convex: a sticker lying over a corner must not bite out of its shape
+        if cv2.contourArea(hull) < 1.3 * max(1.0, cv2.contourArea(cnt)):
+            cnt = hull
         sm = np.zeros((H, W), np.uint8)
         cv2.drawContours(sm, [cnt], -1, 255, thickness=-1)
         sy, sx = np.where(sm > 0)

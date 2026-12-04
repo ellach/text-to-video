@@ -348,7 +348,7 @@ def _extract_objects(img, foreground, keep):
         else:
             pix = np.asarray(crop, np.uint8).copy()
         alpha = cv2.GaussianBlur(mc, (0, 0), 1.6)
-        out.append({"box": [x0, y0, x1, y1], "image": Image.fromarray(np.dstack([pix, alpha]).astype(np.uint8), "RGBA")})
+        out.append({"box": [x0, y0, x1, y1], "solid": solid > 0, "image": Image.fromarray(np.dstack([pix, alpha]).astype(np.uint8), "RGBA")})
     return out
 
 
@@ -369,9 +369,20 @@ def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None):
     keep = None
     for _ in range(passes):
         words, masks, fine = find_masks(cur, foreground, keep)
-        if not words and not masks and not fine:
+        # Objects that stay are given back as cut-out layers right on top of their place: the background under them is erased only
+        # up to their own outline, not grown wide (a wide flat ring around them shows against the real backdrop).
+        ksol = None
+        for ko in kept_objects:
+            ksol = ko["solid"].copy() if ksol is None else (ksol | ko["solid"])
+        if ksol is not None:
+            kdil = cv2.dilate(ksol.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
+            masks = [mk & ~kdil for mk in masks]
+            masks = [mk for mk in masks if mk.any()]
+        if not words and not masks and not fine and ksol is None:
             break
         mask = build_mask(cur, words, masks)
+        if ksol is not None:
+            mask = np.maximum(mask, cv2.dilate(ksol.astype(np.uint8) * 255, np.ones((5, 5), np.uint8)))
         for fm in fine:                              # marks printed on a surface that stays: only their own pixels (a few px wider), nothing around
             mask = np.maximum(mask, cv2.dilate(fm.astype(np.uint8) * 255, np.ones((17, 17), np.uint8)))
         total = mask if total is None else np.maximum(total, mask)
