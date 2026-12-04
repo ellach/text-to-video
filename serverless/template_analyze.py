@@ -511,6 +511,8 @@ def analyze(img):
     objs = detect(img)
     people = sorted([o for o in objs if o["kind"] == "person"], key=lambda o: -((o["box"][2] - o["box"][0]) * (o["box"][3] - o["box"][1])))[:1]
     prods = [o for o in objs if o["kind"] == "product"]
+    # something the person holds or wears (a bag, a hat) is part of the person's picture, not a separate product to replace
+    prods = [o for o in prods if not any(inside_frac(o["box"], p["box"]) > 0.6 for p in people)]
     def on_prod(b):                                 # a mark printed on a product (the box): with the box kept as a layer it is a text place for the user
         return any(inside_frac(b["box"], o["box"]) > 0.5 for o in prods)
     logos = [o for o in objs if o["kind"] == "logo"]
