@@ -590,12 +590,19 @@ def analyze(img):
             blocks.remove(b)
             if all(iou(tb, l["box"]) <= 0.5 for l in logos):
                 logos.append({"kind": "logo", "score": 1.0, "box": tb, "tile": True})
-    # a "logo" box that holds several lines of text is a block of text the finder took for a watermark: it is text, not a logo
-    def _lines_in(l):
-        return sum(len(b["lines"]) for b in blocks if inside_frac(b["box"], l["box"]) > 0.6 and not b.get("on_object"))
-    def _big(l):
-        return (l["box"][2] - l["box"][0]) * (l["box"][3] - l["box"][1]) > 0.02 * W * H
-    logos = [l for l in logos if l.get("tile") or _lines_in(l) < (2 if _big(l) else 4)]      # a big box with two lines of words is a title, not a logo
+    # Words are text: the text reader is the authority on what is written. A logo box that is largely covered by readable words is a
+    # title or a slogan, not a mark (the user can still turn any text place into a logo in the place editor).
+    def _word_cover(l):
+        lx0, ly0, lx1, ly1 = l["box"]
+        la = max(1.0, (lx1 - lx0) * (ly1 - ly0))
+        tot = 0.0
+        for b in blocks:
+            if b.get("on_object"):
+                continue
+            bx0, by0, bx1, by1 = b["box"]
+            tot += max(0.0, min(lx1, bx1) - max(lx0, bx0)) * max(0.0, min(ly1, by1) - max(ly0, by0))
+        return tot / la
+    logos = [l for l in logos if l.get("tile") or _word_cover(l) < 0.3]
     plated = [b for b in blocks if not b.get("noplate") and find_plate(rgb, b["box"])]
     def around(b):
         x0, y0, x1, y1 = b["box"]
