@@ -338,6 +338,28 @@ def _extract_objects(img, foreground, keep, replace=None):
     _host_small = lambda cx, cy: _host_area(cx, cy) < 0.06 * W * H
     marks = [w["box"] for w in TM.ocr(img)] + [d["box"] for d in TM.detect(img, "a logo. a watermark. a brand mark.", 0.25, 0.2)]
     small_marks = []
+    # Small kept things (coins, stickers): look inside each one at a bigger scale for an emblem. Only a mark well inside the thing counts
+    # (its middle, a fifth to a half of its size): a box that follows the rim or covers all of it is the thing itself, not a print.
+    try:
+        for kb_ in kb:
+            if (kb_[2] - kb_[0]) * (kb_[3] - kb_[1]) >= 0.06 * W * H:
+                continue
+            cx0, cy0, cx1, cy1 = max(0, kb_[0]), max(0, kb_[1]), min(W, kb_[2]), min(H, kb_[3])
+            if cx1 - cx0 < 24 or cy1 - cy0 < 24:
+                continue
+            crop_ = img.crop((cx0, cy0, cx1, cy1))
+            sc = 448.0 / max(crop_.size)
+            crop_ = crop_.resize((max(8, int(crop_.width * sc)), max(8, int(crop_.height * sc))))
+            cw_, ch_ = crop_.size
+            for d_ in TM.detect(crop_, "an emblem. a monogram. an engraved letter.", 0.2, 0.2):
+                bx_ = d_["box"]
+                fw, fh = (bx_[2] - bx_[0]) / cw_, (bx_[3] - bx_[1]) / ch_
+                inner = bx_[0] > 0.12 * cw_ and bx_[1] > 0.12 * ch_ and bx_[2] < 0.88 * cw_ and bx_[3] < 0.88 * ch_
+                if inner and 0.2 <= fw <= 0.6 and 0.2 <= fh <= 0.6:
+                    small_marks.append([cx0 + bx_[0] / sc, cy0 + bx_[1] / sc, cx0 + bx_[2] / sc, cy0 + bx_[3] / sc])
+    except Exception as e:
+        print("closer look at small objects skipped:", repr(e)[:150], flush=True)
+    marks = marks + small_marks
     arr = np.asarray(img)
     out = []
     for comp in comps:
