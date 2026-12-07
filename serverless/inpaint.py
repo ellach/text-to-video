@@ -293,7 +293,7 @@ def lama_fill(img, mask):
     return _get_lama()(img, Image.fromarray(mask)).convert("RGB").crop((0, 0, img.width, img.height))
 
 
-def _extract_objects(img, foreground, keep, replace=None, spare=None):
+def _extract_objects(img, foreground, keep, replace=None, spare=None, stamp=None, brand=None):
     """The objects of the template that stay (the box): each one cut out of the ORIGINAL picture with its alpha, the printed text and
     logos on it removed (its embossed details stay). They are given back as layers; the background itself has them erased."""
     import cv2
@@ -366,6 +366,16 @@ def _extract_objects(img, foreground, keep, replace=None, spare=None):
     if sb_:
         marks = [m for m in marks if not any(b[0] <= (m[0] + m[2]) / 2 <= b[2] and b[1] <= (m[1] + m[3]) / 2 <= b[3] for b in sb_)]
         small_marks = [m for m in small_marks if any(m is x for x in marks)]
+    # on a big object (the card) only the marks the user's logo replaces are taken out; a chip, a payment mark or a signature stays
+    bb_ = [(k[0] * W, k[1] * H, (k[0] + k[2]) * W, (k[1] + k[3]) * H) for k in (brand or []) if isinstance(k, (list, tuple)) and len(k) == 4]
+    if bb_:
+        def _keep_mark(m):
+            cx_, cy_ = (m[0] + m[2]) / 2, (m[1] + m[3]) / 2
+            if any(m is x for x in small_marks) or _host_small(int(cx_), int(cy_)):
+                return True
+            return any(b[0] <= cx_ <= b[2] and b[1] <= cy_ <= b[3] for b in bb_)
+        marks = [m for m in marks if _keep_mark(m)]
+    st_ = [(k[0] * W, k[1] * H, (k[0] + k[2]) * W, (k[1] + k[3]) * H) for k in (stamp or []) if isinstance(k, (list, tuple)) and len(k) == 4]
     arr = np.asarray(img)
     out = []
     for comp in comps:
@@ -401,6 +411,12 @@ def _extract_objects(img, foreground, keep, replace=None, spare=None):
                 hole |= (ink & col)[y0:y1, x0:x1]
                 if any(b is m_ for m_ in dino_marks):
                     taken.append([int(v) for v in b])
+        for sb in st_:                                               # where the user's logo is printed on this object: the old print there goes
+            scx, scy = int((sb[0] + sb[2]) / 2), int((sb[1] + sb[3]) / 2)
+            if 0 <= scy < H and 0 <= scx < W and solid[scy, scx] > 0 and (sb[2] - sb[0]) * (sb[3] - sb[1]) < 0.3 * obj_area:
+                whole = np.zeros((H, W), bool)
+                whole[max(0, int(sb[1])):int(sb[3]), max(0, int(sb[0])):int(sb[2])] = True
+                hole_w |= whole[y0:y1, x0:x1]
         k_h = max(13, int(0.045 * max(x1 - x0, y1 - y0)) | 1)
         hole = cv2.dilate(hole.astype(np.uint8) * 255, np.ones((k_h, k_h), np.uint8)) > 0     # wide: tiles have soft edges and glow
         hole |= cv2.dilate(hole_w.astype(np.uint8) * 255, np.ones((9, 9), np.uint8)) > 0      # a mark taken out whole: only a little wider than the mark itself
@@ -420,7 +436,7 @@ def _extract_objects(img, foreground, keep, replace=None, spare=None):
     return out
 
 
-def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None, spare=None, replace=None):
+def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None, spare=None, replace=None, stamp=None, brand=None):
     """Returns (clean_picture, mask_picture, info). Text, logos and objects are erased and filled by an inpainting model;
     everything outside the erased area stays exactly as it was. A second pass looks again for anything left over."""
     import cv2
@@ -431,7 +447,7 @@ def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None, sp
     kept_objects = []
     if keep or replace is not None:
         try:
-            kept_objects = _extract_objects(img, foreground, keep, replace, spare)
+            kept_objects = _extract_objects(img, foreground, keep, replace, spare, stamp, brand)
         except Exception as e:
             print("object extraction failed:", repr(e)[:300], flush=True)
     keep = None
