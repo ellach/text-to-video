@@ -733,6 +733,8 @@ def analyze(img):
             for b in list(blocks):
                 if b in plated or b.get("keep"):
                     continue
+                if len(b["lines"]) > 2 or clip_p.get(id(b), 1.0) < 0.5:       # a paragraph, or words that look like plain text, are not part of the mark
+                    continue
                 bx0, by0, bx1, by1 = b["box"]
                 vov = min(ly1, by1) - max(ly0, by0)
                 gap = max(0, bx0 - lx1, lx0 - bx1)
@@ -824,4 +826,4 @@ def analyze(img):
     aspect = "landscape" if ratio > 1.3 else "story" if ratio < 0.62 else "portrait" if ratio < 0.9 else "square"
     return {"aspect": aspect, "ratio": round(ratio, 4), "background": background, "gradient": stops, "layers": layers,
             "debug": debug_picture(rgb, layers, raw_blocks, raw_logos),
-            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}, "model": vlm_name, "build": "wan-fix92", "clip_status": clip_status}
+            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}, "model": vlm_name, "build": "wan-fix93", "clip_status": clip_status}
