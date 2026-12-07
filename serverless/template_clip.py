@@ -1,0 +1,47 @@
+"""A small image-text model (CLIP ViT-B/32, about 350 MB, runs in milliseconds) that says whether a cropped item looks like a brand LOGO
+or like plain TEXT. This is exactly what it was trained for, and it is far better at it than a small chat model.
+
+  logo_probs(img, boxes) -> [p_logo per box] (0..1), or None when it cannot run (the caller keeps its other judgement)
+Switch off with USE_CLIP=0; change the model with CLIP_ID.
+"""
+import os
+
+CLIP_ID = os.environ.get("CLIP_ID", "openai/clip-vit-base-patch32")
+_m = {}
+LOGO = ["a brand logo", "a company logo with a symbol", "a logo of a brand name in a custom designed lettering", "an emblem or badge"]
+TEXT = ["a line of plain text", "a paragraph of small text", "a headline in an ordinary font", "a short caption", "a price or a discount label", "a button with a word on it"]
+
+
+def enabled():
+    return os.environ.get("USE_CLIP", "1") != "0"
+
+
+def _load():
+    if "model" not in _m:
+        import torch
+        from transformers import CLIPModel, CLIPProcessor
+        dev = "cuda" if torch.cuda.is_available() else "cpu"
+        _m["proc"] = CLIPProcessor.from_pretrained(CLIP_ID)
+        _m["model"] = CLIPModel.from_pretrained(CLIP_ID).to(dev).eval()
+        _m["dev"] = dev
+    return _m
+
+
+def logo_probs(img, boxes):
+    if not enabled() or not boxes:
+        return None
+    try:
+        import torch
+        m = _load()
+        W, H = img.size
+        crops = []
+        for x0, y0, x1, y1 in boxes:
+            px, py = 0.12 * (x1 - x0), 0.12 * (y1 - y0)
+            crops.append(img.crop((int(max(0, x0 - px)), int(max(0, y0 - py)), int(min(W, x1 + px)), int(min(H, y1 + py)))).convert("RGB"))
+        inp = m["proc"](text=LOGO + TEXT, images=crops, return_tensors="pt", padding=True).to(m["dev"])
+        with torch.no_grad():
+            p = m["model"](**inp).logits_per_image.softmax(dim=1).cpu().numpy()
+        return [float(r[:len(LOGO)].sum()) for r in p]
+    except Exception as e:
+        print("[clip] failed:", repr(e)[:300], flush=True)
+        return None
