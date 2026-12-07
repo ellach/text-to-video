@@ -422,15 +422,48 @@ def _extract_objects(img, foreground, keep, replace=None, spare=None, stamp=None
         hole |= cv2.dilate(hole_w.astype(np.uint8) * 255, np.ones((9, 9), np.uint8)) > 0      # a mark taken out whole: only a little wider than the mark itself
         hole &= mc > 0
         if hole.any():
-            try:
-                if hole.sum() > 0.01 * W * H:       # a big flat print (the card's emblem): a smooth surface-colour field, LaMa smears there
-                    raise RuntimeError("big hole: smooth fill")
-                filled = np.asarray(lama_fill(crop, (hole * 255).astype(np.uint8)), np.uint8)
-            except Exception as e:                                          # no LaMa: the surface colour around
-                print("lama skipped for the object:", repr(e)[:200], flush=True)
-                filled = np.clip(np.asarray(smooth_backdrop(crop, (hole * 255).astype(np.uint8)), np.float32), 0, 255).astype(np.uint8)
             pix = np.asarray(crop, np.uint8).copy()
-            pix[hole] = filled[hole]
+            # big flat prints (the card's emblem and its tile) are filled with the object's own surface colour, made only from pixels of
+            # the object itself next to the hole; small ones (a coin's emblem) are filled by LaMa, which keeps shading and edges
+            n_, lab_ = cv2.connectedComponents(hole.astype(np.uint8))
+            big = np.zeros(hole.shape, bool)
+            for i_ in range(1, n_):
+                if (lab_ == i_).sum() > 0.012 * W * H:
+                    big |= lab_ == i_
+            small_h = hole & ~big
+            if small_h.any():
+                try:
+                    filled = np.asarray(lama_fill(crop, (small_h * 255).astype(np.uint8)), np.uint8)
+                except Exception as e:                                      # no LaMa: the surface colour around
+                    print("lama skipped for the object:", repr(e)[:200], flush=True)
+                    filled = np.clip(np.asarray(smooth_backdrop(crop, (small_h * 255).astype(np.uint8)), np.float32), 0, 255).astype(np.uint8)
+                pix[small_h] = filled[small_h]
+            if big.any():
+                src = pix.astype(np.float32)
+                near = cv2.dilate(big.astype(np.uint8), np.ones((61, 61), np.uint8)) > 0
+                valid = (mc > 0) & ~(cv2.dilate(hole.astype(np.uint8), np.ones((15, 15), np.uint8)) > 0)
+                ring = valid & near
+                if ring.sum() > 50:
+                    typ = np.median(src[ring], axis=0)
+                    valid = valid & (np.abs(src - typ).max(axis=2) < 60)       # a coin or a chip next to the hole does not bleed in
+                w0 = valid.astype(np.float32)
+                field = np.zeros_like(src)
+                have = np.zeros(hole.shape, bool)
+                for sg in (6, 12, 24, 48, 96):
+                    num = cv2.GaussianBlur(src * w0[..., None], (0, 0), sg)
+                    den = cv2.GaussianBlur(w0, (0, 0), sg)
+                    ok = (den > 0.02) & ~have
+                    field[ok] = num[ok] / den[ok][:, None]
+                    have |= ok
+                if have[big].all():
+                    pix[big] = np.clip(field[big], 0, 255).astype(np.uint8)
+                else:
+                    print("flat fill had no surface pixels; LaMa instead", flush=True)
+                    try:
+                        filled = np.asarray(lama_fill(crop, (big * 255).astype(np.uint8)), np.uint8)
+                        pix[big] = filled[big]
+                    except Exception as e:
+                        print("lama skipped:", repr(e)[:200], flush=True)
         else:
             pix = np.asarray(crop, np.uint8).copy()
         alpha = cv2.GaussianBlur(mc, (0, 0), 1.6)
