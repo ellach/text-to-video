@@ -22,9 +22,27 @@ def _load():
         import torch
         from transformers import CLIPModel, CLIPProcessor
         dev = "cuda" if torch.cuda.is_available() else "cpu"
-        _m["proc"] = CLIPProcessor.from_pretrained(CLIP_ID)
-        _m["model"] = CLIPModel.from_pretrained(CLIP_ID).to(dev).eval()
-        _m["dev"] = dev
+        # This torch version refuses pickled weights (pytorch_model.bin), so only safetensors files are loaded. The openai repo keeps its
+        # safetensors file on a side branch (refs/pr/15); the laion copy has it on main.
+        tries = [(CLIP_ID, "refs/pr/15"), (CLIP_ID, None), ("laion/CLIP-ViT-B-32-laion2B-s34B-b79K", None)]
+        last = None
+        for mid, rev in tries:
+            try:
+                kw = {"revision": rev} if rev else {}
+                _m["model"] = CLIPModel.from_pretrained(mid, use_safetensors=True, **kw).to(dev).eval()
+                try:
+                    _m["proc"] = CLIPProcessor.from_pretrained(mid)
+                except Exception:
+                    _m["proc"] = CLIPProcessor.from_pretrained(mid, **kw)
+                _m["dev"] = dev
+                print("[clip] loaded", mid, rev or "main", flush=True)
+                break
+            except Exception as e:
+                last = e
+                _m.pop("model", None)
+                print("[clip] could not load", mid, rev, repr(e)[:200], flush=True)
+        if "model" not in _m:
+            raise last
     return _m
 
 
