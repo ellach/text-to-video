@@ -57,6 +57,35 @@ def mask_png(mask):
     return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
 
 
+_memo = {}
+
+
+def _memoized(fn):
+    """The same picture is often asked the same question several times in one job (erasing runs it again for every step): answer from memory."""
+    import copy
+    import hashlib
+    import time
+
+    def wrapper(img, *a, **k):
+        try:
+            im = img.convert("RGB")
+            key = (fn.__name__, im.size, hashlib.md5(im.tobytes()).hexdigest(), a, tuple(sorted(k.items())))
+        except Exception:
+            return fn(img, *a, **k)
+        if key in _memo:
+            return copy.deepcopy(_memo[key])
+        t0 = time.time()
+        res = fn(img, *a, **k)
+        print(f"[time] {fn.__name__} {time.time() - t0:.1f}s", flush=True)
+        if len(_memo) > 24:
+            _memo.pop(next(iter(_memo)))
+        _memo[key] = copy.deepcopy(res)
+        return res
+    wrapper.__name__ = fn.__name__
+    return wrapper
+
+
+@_memoized
 def ocr(img):
     """[{box:[x0,y0,x1,y1], text}] in pixels. Boxes come from the detector, text from Tesseract run on each box."""
     from PIL import Image
@@ -80,6 +109,7 @@ def ocr(img):
     return out
 
 
+@_memoized
 def detect(img, prompt, threshold=0.25, text_threshold=0.2):
     """[{box:[x0,y0,x1,y1], label, score}] for the things the prompt names. Prompt: phrases ending with a dot."""
     import torch

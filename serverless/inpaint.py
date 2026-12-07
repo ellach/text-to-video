@@ -377,8 +377,12 @@ def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None):
         except Exception as e:
             print("object extraction failed:", repr(e)[:300], flush=True)
     keep = None
-    for _ in range(passes):
+    import time as _t
+    _t0 = _t.time()
+    for _pi in range(passes):
+        _t1 = _t.time()
         words, masks, fine = find_masks(cur, foreground, keep)
+        print(f"[time] clean pass {_pi + 1}: find_masks {_t.time() - _t1:.1f}s (total so far {_t.time() - _t0:.1f}s)", flush=True)
         # Objects that stay are given back as cut-out layers right on top of their place: the background under them is erased only
         # up to their own outline, not grown wide (a wide flat ring around them shows against the real backdrop).
         ksol = None
@@ -444,6 +448,7 @@ def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None):
         if filled is None:
             filled = lama_fill(cur, mask)
         cur = _blend(cur, filled, mask, grain=True)
+        print(f"[time] clean pass {_pi + 1} done at {_t.time() - _t0:.1f}s, flat_backdrop={info.get('flat_backdrop')}, filler={info.get('filler')}", flush=True)
         info["text_boxes"] += len(words)
         info["objects"] += [int(m.sum()) for m in masks]
     if total is None:
