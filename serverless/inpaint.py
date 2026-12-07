@@ -423,6 +423,8 @@ def _extract_objects(img, foreground, keep, replace=None, spare=None, stamp=None
         hole &= mc > 0
         if hole.any():
             try:
+                if hole.sum() > 0.01 * W * H:       # a big flat print (the card's emblem): a smooth surface-colour field, LaMa smears there
+                    raise RuntimeError("big hole: smooth fill")
                 filled = np.asarray(lama_fill(crop, (hole * 255).astype(np.uint8)), np.uint8)
             except Exception as e:                                          # no LaMa: the surface colour around
                 print("lama skipped for the object:", repr(e)[:200], flush=True)
