@@ -336,7 +336,8 @@ def _extract_objects(img, foreground, keep, replace=None):
         a = [(b[2] - b[0]) * (b[3] - b[1]) for b in kb if b[0] <= cx <= b[2] and b[1] <= cy <= b[3]]
         return min(a) if a else float(W * H)
     _host_small = lambda cx, cy: _host_area(cx, cy) < 0.06 * W * H
-    marks = [w["box"] for w in TM.ocr(img)] + [d["box"] for d in TM.detect(img, "a logo. a watermark. a brand mark.", 0.25, 0.2)]
+    dino_marks = [d["box"] for d in TM.detect(img, "a logo. a watermark. a brand mark.", 0.25, 0.2)]
+    marks = [w["box"] for w in TM.ocr(img)] + dino_marks
     small_marks = []
     # Small kept things (coins, stickers): look inside each one at a bigger scale for an emblem. Only a mark well inside the thing counts
     # (its middle, a fifth to a half of its size): a box that follows the rim or covers all of it is the thing itself, not a print.
@@ -374,6 +375,7 @@ def _extract_objects(img, foreground, keep, replace=None):
         mc = solid[y0:y1, x0:x1]
         hole = np.zeros(mc.shape, bool)
         hole_w = np.zeros(mc.shape, bool)
+        taken = []                                                    # logo marks taken out of this object: the user's logo goes there
         obj_area = float((mc > 0).sum())
         hsv_all = cv2.cvtColor(arr, cv2.COLOR_RGB2HSV)
         for b in marks:
@@ -386,11 +388,14 @@ def _extract_objects(img, foreground, keep, replace=None):
                 whole = np.zeros((H, W), bool)
                 whole[max(0, by0):by1, max(0, bx0):bx1] = True
                 hole_w |= whole[y0:y1, x0:x1]
+                taken.append([bx0, by0, bx1, by1])
             elif 0 <= cy < H and 0 <= cx < W and solid[cy, cx] > 0 and _strong(img, b):
                 ink = _ink(img, b)
                 # real print is coloured or dark; the faint grey shading of the surface is not
                 col = (hsv_all[..., 1] > 70) | (arr.astype(np.int32).sum(axis=2) < 3 * 150)
                 hole |= (ink & col)[y0:y1, x0:x1]
+                if any(b is m_ for m_ in dino_marks):
+                    taken.append([int(v) for v in b])
         k_h = max(13, int(0.045 * max(x1 - x0, y1 - y0)) | 1)
         hole = cv2.dilate(hole.astype(np.uint8) * 255, np.ones((k_h, k_h), np.uint8)) > 0     # wide: tiles have soft edges and glow
         hole |= cv2.dilate(hole_w.astype(np.uint8) * 255, np.ones((9, 9), np.uint8)) > 0      # a mark taken out whole: only a little wider than the mark itself
@@ -406,7 +411,7 @@ def _extract_objects(img, foreground, keep, replace=None):
         else:
             pix = np.asarray(crop, np.uint8).copy()
         alpha = cv2.GaussianBlur(mc, (0, 0), 1.6)
-        out.append({"box": [x0, y0, x1, y1], "solid": solid > 0, "image": Image.fromarray(np.dstack([pix, alpha]).astype(np.uint8), "RGBA")})
+        out.append({"box": [x0, y0, x1, y1], "marks": taken, "solid": solid > 0, "image": Image.fromarray(np.dstack([pix, alpha]).astype(np.uint8), "RGBA")})
     return out
 
 

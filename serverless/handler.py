@@ -432,7 +432,7 @@ def run_adedit(inp):
         b = io.BytesIO()
         o["image"].save(b, "PNG", optimize=True)
         x0, y0, x1, y1 = o["box"]
-        objs.append({"x": x0 / out.width, "y": y0 / out.height, "w": (x1 - x0) / out.width, "h": (y1 - y0) / out.height, "image_base64": base64.b64encode(b.getvalue()).decode()})
+        objs.append({"x": x0 / out.width, "y": y0 / out.height, "w": (x1 - x0) / out.width, "h": (y1 - y0) / out.height, "marks": [[m[0] / out.width, m[1] / out.height, (m[2] - m[0]) / out.width, (m[3] - m[1]) / out.height] for m in o.get("marks", [])], "image_base64": base64.b64encode(b.getvalue()).decode()})
     return {"steps": [jpg(mask)], "image_base64": jpg(out), "objects": objs, "width": out.width, "height": out.height, "info": info, "seconds": round(time.time() - t0, 1)}
 
 
