@@ -293,7 +293,7 @@ def lama_fill(img, mask):
     return _get_lama()(img, Image.fromarray(mask)).convert("RGB").crop((0, 0, img.width, img.height))
 
 
-def _extract_objects(img, foreground, keep):
+def _extract_objects(img, foreground, keep, replace=None):
     """The objects of the template that stay (the box): each one cut out of the ORIGINAL picture with its alpha, the printed text and
     logos on it removed (its embossed details stay). They are given back as layers; the background itself has them erased."""
     import cv2
@@ -301,13 +301,22 @@ def _extract_objects(img, foreground, keep):
     W, H = img.size
     kb = [(int(k[0] * W), int(k[1] * H), int((k[0] + k[2]) * W), int((k[1] + k[3]) * H)) for k in (keep or []) if isinstance(k, (list, tuple)) and len(k) == 4]
     fg = foreground(img)
-    if not kb or fg is None or not fg.any():
+    if (not kb and replace is None) or fg is None or not fg.any():
         return []
+    rb = [(int(k[0] * W), int(k[1] * H), int((k[0] + k[2]) * W), int((k[1] + k[3]) * H)) for k in (replace or []) if isinstance(k, (list, tuple)) and len(k) == 4]
     n, lab = cv2.connectedComponents(fg.astype(np.uint8), connectivity=8)
     comps = []
     for i in range(1, n):
         comp = lab == i
         area = int(comp.sum())
+        if replace is not None:
+            # everything in the picture stays except the photo places the user fills with his own photo (a flying coin, a small prop: all stay)
+            if area < 0.0015 * W * H:
+                continue
+            gone = sum(int(comp[b[1]:b[3], b[0]:b[2]].sum()) for b in rb)
+            if gone / area <= 0.35:
+                comps.append(comp)
+            continue
         if area < 0.01 * W * H:
             continue
         inside = sum(int(comp[b[1]:b[3], b[0]:b[2]].sum()) for b in kb)
@@ -320,32 +329,7 @@ def _extract_objects(img, foreground, keep):
         return min(a) if a else float(W * H)
     _host_small = lambda cx, cy: _host_area(cx, cy) < 0.06 * W * H
     marks = [w["box"] for w in TM.ocr(img)] + [d["box"] for d in TM.detect(img, "a logo. a watermark. a brand mark.", 0.25, 0.2)]
-    small_marks = []          # emblems found by looking closer at the kept objects: taken out whole, even when only embossed
-
-    def look_closer(x0_, y0_, x1_, y1_, max_frac=0.7):
-        """Search one region at a bigger scale for emblems/letters (an embossed monogram on a coin is hard to see in the full picture)."""
-        crop_ = img.crop((int(x0_), int(y0_), int(x1_), int(y1_)))
-        sc = 448.0 / max(crop_.size)
-        crop_ = crop_.resize((max(8, int(crop_.width * sc)), max(8, int(crop_.height * sc))))
-        for d_ in TM.detect(crop_, "a logo. an emblem. a monogram. a letter.", 0.2, 0.2):
-            bx = [x0_ + d_["box"][0] / sc, y0_ + d_["box"][1] / sc, x0_ + d_["box"][2] / sc, y0_ + d_["box"][3] / sc]
-            frac = ((bx[2] - bx[0]) * (bx[3] - bx[1])) / max(1.0, (x1_ - x0_) * (y1_ - y0_))
-            if 0.01 < frac < max_frac and (bx[2] - bx[0]) * (bx[3] - bx[1]) < 0.03 * W * H:
-                small_marks.append(bx)
-    try:
-        for kb_ in kb:                                   # every kept place that is small (a coin, a sticker)
-            if (kb_[2] - kb_[0]) * (kb_[3] - kb_[1]) < 0.06 * W * H:
-                look_closer(max(0, kb_[0]), max(0, kb_[1]), min(W, kb_[2]), min(H, kb_[3]))
-        for comp in comps:                               # and every part of each kept object, in overlapping tiles (small things nobody boxed)
-            ys_, xs_ = np.where(comp)
-            gx0, gx1, gy0, gy1 = int(xs_.min()), int(xs_.max()) + 1, int(ys_.min()), int(ys_.max()) + 1
-            tw, th = max(32, int((gx1 - gx0) * 0.55)), max(32, int((gy1 - gy0) * 0.55))
-            for ty in (gy0, max(gy0, gy1 - th)):
-                for tx in (gx0, max(gx0, gx1 - tw)):
-                    look_closer(tx, ty, min(W, tx + tw), min(H, ty + th), 0.5)
-    except Exception as e:
-        print("closer look at the kept objects skipped:", repr(e)[:150], flush=True)
-    marks = marks + small_marks
+    small_marks = []
     arr = np.asarray(img)
     out = []
     for comp in comps:
@@ -359,6 +343,7 @@ def _extract_objects(img, foreground, keep):
         crop = img.crop((x0, y0, x1, y1))
         mc = solid[y0:y1, x0:x1]
         hole = np.zeros(mc.shape, bool)
+        hole_w = np.zeros(mc.shape, bool)
         obj_area = float((mc > 0).sum())
         hsv_all = cv2.cvtColor(arr, cv2.COLOR_RGB2HSV)
         for b in marks:
@@ -370,7 +355,7 @@ def _extract_objects(img, foreground, keep):
                 bx0, by0, bx1, by1 = [int(v) for v in b]
                 whole = np.zeros((H, W), bool)
                 whole[max(0, by0):by1, max(0, bx0):bx1] = True
-                hole |= whole[y0:y1, x0:x1]
+                hole_w |= whole[y0:y1, x0:x1]
             elif 0 <= cy < H and 0 <= cx < W and solid[cy, cx] > 0 and _strong(img, b):
                 ink = _ink(img, b)
                 # real print is coloured or dark; the faint grey shading of the surface is not
@@ -378,6 +363,7 @@ def _extract_objects(img, foreground, keep):
                 hole |= (ink & col)[y0:y1, x0:x1]
         k_h = max(13, int(0.045 * max(x1 - x0, y1 - y0)) | 1)
         hole = cv2.dilate(hole.astype(np.uint8) * 255, np.ones((k_h, k_h), np.uint8)) > 0     # wide: tiles have soft edges and glow
+        hole |= cv2.dilate(hole_w.astype(np.uint8) * 255, np.ones((9, 9), np.uint8)) > 0      # a mark taken out whole: only a little wider than the mark itself
         hole &= mc > 0
         if hole.any():
             try:
@@ -394,7 +380,7 @@ def _extract_objects(img, foreground, keep):
     return out
 
 
-def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None, spare=None):
+def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None, spare=None, replace=None):
     """Returns (clean_picture, mask_picture, info). Text, logos and objects are erased and filled by an inpainting model;
     everything outside the erased area stays exactly as it was. A second pass looks again for anything left over."""
     import cv2
@@ -403,9 +389,9 @@ def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None, sp
     cur, total, info = img, None, {"text_boxes": 0, "objects": [], "filler": filler}
     # Places that stay (the user gives no photo for them) are cut out as layers first; then EVERYTHING is erased from the background.
     kept_objects = []
-    if keep:
+    if keep or replace is not None:
         try:
-            kept_objects = _extract_objects(img, foreground, keep)
+            kept_objects = _extract_objects(img, foreground, keep, replace)
         except Exception as e:
             print("object extraction failed:", repr(e)[:300], flush=True)
     keep = None
