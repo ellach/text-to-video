@@ -46,13 +46,17 @@ def _ink(img, box, pad=6):
     return m
 
 
-def find_masks(img, foreground, keep=None):
+def find_masks(img, foreground, keep=None, spare=None):
     """Text boxes (OCR, any language) and the foreground: whatever stands out from the backdrop (people, products, a coin...).
     No list of object names: the foreground model decides what is an object and what is the backdrop."""
     import template_models as TM
     words = TM.ocr(img)
     fg = foreground(img)
     W, H = img.size
+    # places the template's own logos sit at, when the user has no logo of his own: nothing is erased there
+    sb = [(k[0] * W, k[1] * H, (k[0] + k[2]) * W, (k[1] + k[3]) * H) for k in (spare or []) if isinstance(k, (list, tuple)) and len(k) == 4]
+    in_spare = lambda bx: any(b[0] <= (bx[0] + bx[2]) / 2 <= b[2] and b[1] <= (bx[1] + bx[3]) / 2 <= b[3] for b in sb)
+    words = [w for w in words if not in_spare(w["box"])]
     fine = []
     kb = [(k[0] * W, k[1] * H, (k[0] + k[2]) * W, (k[1] + k[3]) * H) for k in (keep or []) if isinstance(k, (list, tuple)) and len(k) == 4]
     if kb:
@@ -76,6 +80,8 @@ def find_masks(img, foreground, keep=None):
     # logos and brand marks are flat graphics, so the foreground model often misses them: ask the detector for them by name
     for d in TM.detect(img, "a logo. a watermark. a brand mark.", 0.25, 0.2):
         x0, y0, x1, y1 = [int(v) for v in d["box"]]
+        if in_spare(d["box"]):
+            continue
         if any(b[0] <= (x0 + x1) / 2 <= b[2] and b[1] <= (y0 + y1) / 2 <= b[3] for b in kb):
             if _strong(img, d["box"]):
                 fine.append(_ink(img, d["box"]))
@@ -313,7 +319,24 @@ def _extract_objects(img, foreground, keep):
         a = [(b[2] - b[0]) * (b[3] - b[1]) for b in kb if b[0] <= cx <= b[2] and b[1] <= cy <= b[3]]
         return min(a) if a else float(W * H)
     _host_small = lambda cx, cy: _host_area(cx, cy) < 0.06 * W * H
-    marks = [w["box"] for w in TM.ocr(img)] + [d["box"] for d in TM.detect(img, "a logo. a watermark. a brand mark.", 0.25, 0.2)]
+    marks = [w["box"] for w in TM.ocr(img)]
+    # small kept objects (coins, stickers): look for marks inside each one separately, at a bigger scale, where an embossed emblem is easier to see
+    for kb_ in kb:
+        if (kb_[2] - kb_[0]) * (kb_[3] - kb_[1]) < 0.06 * W * H:
+            try:
+                cx0, cy0, cx1, cy1 = max(0, kb_[0]), max(0, kb_[1]), min(W, kb_[2]), min(H, kb_[3])
+                crop_ = img.crop((cx0, cy0, cx1, cy1))
+                sc = 384.0 / max(crop_.size)
+                if sc > 1:
+                    crop_ = crop_.resize((int(crop_.width * sc), int(crop_.height * sc)))
+                else:
+                    sc = 1.0
+                for d_ in TM.detect(crop_, "a logo. an emblem. a monogram. a letter.", 0.2, 0.2):
+                    bx = [cx0 + d_["box"][0] / sc, cy0 + d_["box"][1] / sc, cx0 + d_["box"][2] / sc, cy0 + d_["box"][3] / sc]
+                    if 0.02 < ((bx[2] - bx[0]) * (bx[3] - bx[1])) / max(1.0, (kb_[2] - kb_[0]) * (kb_[3] - kb_[1])) < 0.7:
+                        marks.append(bx)
+            except Exception as e:
+                print("mark search on a small object skipped:", repr(e)[:150], flush=True) + [d["box"] for d in TM.detect(img, "a logo. a watermark. a brand mark.", 0.25, 0.2)]
     arr = np.asarray(img)
     out = []
     for comp in comps:
@@ -362,7 +385,7 @@ def _extract_objects(img, foreground, keep):
     return out
 
 
-def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None):
+def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None, spare=None):
     """Returns (clean_picture, mask_picture, info). Text, logos and objects are erased and filled by an inpainting model;
     everything outside the erased area stays exactly as it was. A second pass looks again for anything left over."""
     import cv2
@@ -381,7 +404,7 @@ def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None):
     _t0 = _t.time()
     for _pi in range(passes):
         _t1 = _t.time()
-        words, masks, fine = find_masks(cur, foreground, keep)
+        words, masks, fine = find_masks(cur, foreground, None, spare)
         print(f"[time] clean pass {_pi + 1}: find_masks {_t.time() - _t1:.1f}s (total so far {_t.time() - _t0:.1f}s)", flush=True)
         # Objects that stay are given back as cut-out layers right on top of their place: the background under them is erased only
         # up to their own outline, not grown wide (a wide flat ring around them shows against the real backdrop).
