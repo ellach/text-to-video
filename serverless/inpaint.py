@@ -293,7 +293,7 @@ def lama_fill(img, mask):
     return _get_lama()(img, Image.fromarray(mask)).convert("RGB").crop((0, 0, img.width, img.height))
 
 
-def _extract_objects(img, foreground, keep, replace=None):
+def _extract_objects(img, foreground, keep, replace=None, spare=None):
     """The objects of the template that stay (the box): each one cut out of the ORIGINAL picture with its alpha, the printed text and
     logos on it removed (its embossed details stay). They are given back as layers; the background itself has them erased."""
     import cv2
@@ -361,6 +361,11 @@ def _extract_objects(img, foreground, keep, replace=None):
     except Exception as e:
         print("closer look at small objects skipped:", repr(e)[:150], flush=True)
     marks = marks + small_marks
+    # places the user wants left alone (the card's payment marks, say) are not taken out of the objects either
+    sb_ = [(k[0] * W, k[1] * H, (k[0] + k[2]) * W, (k[1] + k[3]) * H) for k in (spare or []) if isinstance(k, (list, tuple)) and len(k) == 4]
+    if sb_:
+        marks = [m for m in marks if not any(b[0] <= (m[0] + m[2]) / 2 <= b[2] and b[1] <= (m[1] + m[3]) / 2 <= b[3] for b in sb_)]
+        small_marks = [m for m in small_marks if any(m is x for x in marks)]
     arr = np.asarray(img)
     out = []
     for comp in comps:
@@ -426,7 +431,7 @@ def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None, sp
     kept_objects = []
     if keep or replace is not None:
         try:
-            kept_objects = _extract_objects(img, foreground, keep, replace)
+            kept_objects = _extract_objects(img, foreground, keep, replace, spare)
         except Exception as e:
             print("object extraction failed:", repr(e)[:300], flush=True)
     keep = None
