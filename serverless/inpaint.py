@@ -304,6 +304,12 @@ def _extract_objects(img, foreground, keep, replace=None):
     if (not kb and replace is None) or fg is None or not fg.any():
         return []
     rb = [(int(k[0] * W), int(k[1] * H), int((k[0] + k[2]) * W), int((k[1] + k[3]) * H)) for k in (replace or []) if isinstance(k, (list, tuple)) and len(k) == 4]
+    text_px = None
+    if replace is not None:
+        text_px = np.zeros((H, W), bool)
+        for w_ in TM.ocr(img):
+            tx0, ty0, tx1, ty1 = [int(v) for v in w_["box"]]
+            text_px[max(0, ty0):ty1, max(0, tx0):tx1] = True
     n, lab = cv2.connectedComponents(fg.astype(np.uint8), connectivity=8)
     comps = []
     for i in range(1, n):
@@ -312,6 +318,8 @@ def _extract_objects(img, foreground, keep, replace=None):
         if replace is not None:
             # everything in the picture stays except the photo places the user fills with his own photo (a flying coin, a small prop: all stay)
             if area < 0.0015 * W * H:
+                continue
+            if text_px is not None and float((comp & text_px).sum()) / area > 0.4:        # letters of a headline are text, not an object
                 continue
             gone = sum(int(comp[b[1]:b[3], b[0]:b[2]].sum()) for b in rb)
             if gone / area <= 0.35:
