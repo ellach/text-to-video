@@ -803,7 +803,7 @@ def analyze(img):
         fr = find_plate(rgb, o["box"], limit=False) if not people else None      # a big coloured shape (a card) that holds the product
         layers.append(box_layer("product", o, **art_of(("q", qi)), **({"frame_plate": fr} if fr and fr["w"] * fr["h"] > 0.5 * (o["box"][2] - o["box"][0]) * (o["box"][3] - o["box"][1]) / (W * H) else {})))
     for o in sorted(logos, key=lambda o: (o["box"][0] + o["box"][2]))[:3]:          # every logo place of the template, left to right
-        layers.append(box_layer("logo", o, align="center", plate=None if o.get("tile") else find_plate(rgb, o["box"], limit=False), clip=o.get("clip")))
+        layers.append(box_layer("logo", o, align="center", plate=None if o.get("tile") else find_plate(rgb, o["box"], limit=False), clip=o.get("clip"), on_object=bool(o.get("on_object"))))
 
     # text: every text block the detector found is a slot of its own (no roles): its place, size, colour, alignment, the box behind it
     # if it has one, and a small crop of the original words so the user can see which slot he is filling. Reading order: top to bottom.
@@ -826,4 +826,4 @@ def analyze(img):
     aspect = "landscape" if ratio > 1.3 else "story" if ratio < 0.62 else "portrait" if ratio < 0.9 else "square"
     return {"aspect": aspect, "ratio": round(ratio, 4), "background": background, "gradient": stops, "layers": layers,
             "debug": debug_picture(rgb, layers, raw_blocks, raw_logos),
-            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}, "model": vlm_name, "build": "wan-fix94", "clip_status": clip_status}
+            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}, "model": vlm_name, "build": "wan-fix95", "clip_status": clip_status}

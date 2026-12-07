@@ -319,24 +319,33 @@ def _extract_objects(img, foreground, keep):
         a = [(b[2] - b[0]) * (b[3] - b[1]) for b in kb if b[0] <= cx <= b[2] and b[1] <= cy <= b[3]]
         return min(a) if a else float(W * H)
     _host_small = lambda cx, cy: _host_area(cx, cy) < 0.06 * W * H
-    marks = [w["box"] for w in TM.ocr(img)]
-    # small kept objects (coins, stickers): look for marks inside each one separately, at a bigger scale, where an embossed emblem is easier to see
-    for kb_ in kb:
-        if (kb_[2] - kb_[0]) * (kb_[3] - kb_[1]) < 0.06 * W * H:
-            try:
-                cx0, cy0, cx1, cy1 = max(0, kb_[0]), max(0, kb_[1]), min(W, kb_[2]), min(H, kb_[3])
-                crop_ = img.crop((cx0, cy0, cx1, cy1))
-                sc = 384.0 / max(crop_.size)
-                if sc > 1:
-                    crop_ = crop_.resize((int(crop_.width * sc), int(crop_.height * sc)))
-                else:
-                    sc = 1.0
-                for d_ in TM.detect(crop_, "a logo. an emblem. a monogram. a letter.", 0.2, 0.2):
-                    bx = [cx0 + d_["box"][0] / sc, cy0 + d_["box"][1] / sc, cx0 + d_["box"][2] / sc, cy0 + d_["box"][3] / sc]
-                    if 0.02 < ((bx[2] - bx[0]) * (bx[3] - bx[1])) / max(1.0, (kb_[2] - kb_[0]) * (kb_[3] - kb_[1])) < 0.7:
-                        marks.append(bx)
-            except Exception as e:
-                print("mark search on a small object skipped:", repr(e)[:150], flush=True) + [d["box"] for d in TM.detect(img, "a logo. a watermark. a brand mark.", 0.25, 0.2)]
+    marks = [w["box"] for w in TM.ocr(img)] + [d["box"] for d in TM.detect(img, "a logo. a watermark. a brand mark.", 0.25, 0.2)]
+    small_marks = []          # emblems found by looking closer at the kept objects: taken out whole, even when only embossed
+
+    def look_closer(x0_, y0_, x1_, y1_, max_frac=0.7):
+        """Search one region at a bigger scale for emblems/letters (an embossed monogram on a coin is hard to see in the full picture)."""
+        crop_ = img.crop((int(x0_), int(y0_), int(x1_), int(y1_)))
+        sc = 448.0 / max(crop_.size)
+        crop_ = crop_.resize((max(8, int(crop_.width * sc)), max(8, int(crop_.height * sc))))
+        for d_ in TM.detect(crop_, "a logo. an emblem. a monogram. a letter.", 0.2, 0.2):
+            bx = [x0_ + d_["box"][0] / sc, y0_ + d_["box"][1] / sc, x0_ + d_["box"][2] / sc, y0_ + d_["box"][3] / sc]
+            frac = ((bx[2] - bx[0]) * (bx[3] - bx[1])) / max(1.0, (x1_ - x0_) * (y1_ - y0_))
+            if 0.01 < frac < max_frac and (bx[2] - bx[0]) * (bx[3] - bx[1]) < 0.03 * W * H:
+                small_marks.append(bx)
+    try:
+        for kb_ in kb:                                   # every kept place that is small (a coin, a sticker)
+            if (kb_[2] - kb_[0]) * (kb_[3] - kb_[1]) < 0.06 * W * H:
+                look_closer(max(0, kb_[0]), max(0, kb_[1]), min(W, kb_[2]), min(H, kb_[3]))
+        for comp in comps:                               # and every part of each kept object, in overlapping tiles (small things nobody boxed)
+            ys_, xs_ = np.where(comp)
+            gx0, gx1, gy0, gy1 = int(xs_.min()), int(xs_.max()) + 1, int(ys_.min()), int(ys_.max()) + 1
+            tw, th = max(32, int((gx1 - gx0) * 0.55)), max(32, int((gy1 - gy0) * 0.55))
+            for ty in (gy0, max(gy0, gy1 - th)):
+                for tx in (gx0, max(gx0, gx1 - tw)):
+                    look_closer(tx, ty, min(W, tx + tw), min(H, ty + th), 0.5)
+    except Exception as e:
+        print("closer look at the kept objects skipped:", repr(e)[:150], flush=True)
+    marks = marks + small_marks
     arr = np.asarray(img)
     out = []
     for comp in comps:
@@ -356,7 +365,7 @@ def _extract_objects(img, foreground, keep):
             cx, cy = int((b[0] + b[2]) / 2), int((b[1] + b[3]) / 2)
             if (b[2] - b[0]) * (b[3] - b[1]) > 0.25 * obj_area:          # a mark as big as the object is not a print (shading, edges)
                 continue
-            if 0 <= cy < H and 0 <= cx < W and solid[cy, cx] > 0 and _host_small(cx, cy) and (b[2] - b[0]) * (b[3] - b[1]) < 0.7 * _host_area(cx, cy):
+            if 0 <= cy < H and 0 <= cx < W and solid[cy, cx] > 0 and (any(b is m_ for m_ in small_marks) or (_host_small(cx, cy) and (b[2] - b[0]) * (b[3] - b[1]) < 0.7 * _host_area(cx, cy))):
                 # a small object (a coin, a sticker): a mark on it is taken out whole, even when it is only embossed
                 bx0, by0, bx1, by1 = [int(v) for v in b]
                 whole = np.zeros((H, W), bool)
