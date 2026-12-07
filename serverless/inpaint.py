@@ -413,7 +413,7 @@ def _extract_objects(img, foreground, keep, replace=None, spare=None, stamp=None
                     taken.append([int(v) for v in b])
         for sb in st_:                                               # where the user's logo is printed on this object: the old print there goes
             scx, scy = int((sb[0] + sb[2]) / 2), int((sb[1] + sb[3]) / 2)
-            if 0 <= scy < H and 0 <= scx < W and solid[scy, scx] > 0 and (sb[2] - sb[0]) * (sb[3] - sb[1]) < 0.3 * obj_area:
+            if 0 <= scy < H and 0 <= scx < W and solid[scy, scx] > 0 and (sb[2] - sb[0]) * (sb[3] - sb[1]) < 0.45 * obj_area:
                 whole = np.zeros((H, W), bool)
                 whole[max(0, int(sb[1])):int(sb[3]), max(0, int(sb[0])):int(sb[2])] = True
                 hole_w |= whole[y0:y1, x0:x1]
