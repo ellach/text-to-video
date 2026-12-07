@@ -802,7 +802,8 @@ def analyze(img):
     for qi, o in sorted(enumerate(prods), key=lambda t: (round(t[1]["box"][1] / H * 8), t[1]["box"][0])):
         fr = find_plate(rgb, o["box"], limit=False) if not people else None      # a big coloured shape (a card) that holds the product
         layers.append(box_layer("product", o, **art_of(("q", qi)), **({"frame_plate": fr} if fr and fr["w"] * fr["h"] > 0.5 * (o["box"][2] - o["box"][0]) * (o["box"][3] - o["box"][1]) / (W * H) else {})))
-    for o in sorted(logos, key=lambda o: (o["box"][0] + o["box"][2]))[:3]:          # every logo place of the template, left to right
+    chosen = sorted(logos, key=lambda o: (bool(o.get("on_object")), -((o["box"][2] - o["box"][0]) * (o["box"][3] - o["box"][1]))))[:6]     # marks of the template's own brand first, never cut off by marks printed on objects
+    for o in sorted(chosen, key=lambda o: (o["box"][0] + o["box"][2])):          # every logo place of the template, left to right
         layers.append(box_layer("logo", o, align="center", plate=None if o.get("tile") else find_plate(rgb, o["box"], limit=False), clip=o.get("clip"), on_object=bool(o.get("on_object"))))
 
     # text: every text block the detector found is a slot of its own (no roles): its place, size, colour, alignment, the box behind it
@@ -826,4 +827,4 @@ def analyze(img):
     aspect = "landscape" if ratio > 1.3 else "story" if ratio < 0.62 else "portrait" if ratio < 0.9 else "square"
     return {"aspect": aspect, "ratio": round(ratio, 4), "background": background, "gradient": stops, "layers": layers,
             "debug": debug_picture(rgb, layers, raw_blocks, raw_logos),
-            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}, "model": vlm_name, "build": "wan-fix96", "clip_status": clip_status}
+            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}, "model": vlm_name, "build": "wan-fix97", "clip_status": clip_status}
