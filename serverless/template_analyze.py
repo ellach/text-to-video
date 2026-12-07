@@ -532,10 +532,12 @@ def analyze(img):
     # An image-text model (CLIP) tells a logo from plain text by how each crop LOOKS: a short stylized mark is a logo, a sentence, a price or a
     # button word is text. It overrides the word-reader's idea that everything made of letters is text.
     clip_p = {}
+    clip_status = "not run"
     try:
         import template_clip as CL
         cand = [b for b in blocks if len(b["lines"]) <= 2 and (b["box"][2] - b["box"][0]) * (b["box"][3] - b["box"][1]) <= 0.1 * W * H]
         pr = CL.logo_probs(img, [b["box"] for b in cand])
+        clip_status = "ok" if pr else ("failed: " + (CL.LAST_ERROR[0] or "no answer (off or no candidates)"))
         if pr:
             for b, p_ in zip(cand, pr):
                 clip_p[id(b)] = p_
@@ -551,6 +553,7 @@ def analyze(img):
                 if p_ < 0.25 and any(inside_frac(b["box"], l["box"]) > 0.5 for b in blocks):      # the "logo" is really words: text
                     logos.remove(l)
     except Exception as e:
+        clip_status = "skipped: " + repr(e)[:200]
         print("[analyze] clip skipped:", repr(e)[:200], flush=True)
     # The whole template is looked at once by a vision-language model: every element with its kind. It decides what is a logo (a drawing),
     # what is text (any words, even stylized), which pictures are photos to replace and which are the design's own artwork.
@@ -821,4 +824,4 @@ def analyze(img):
     aspect = "landscape" if ratio > 1.3 else "story" if ratio < 0.62 else "portrait" if ratio < 0.9 else "square"
     return {"aspect": aspect, "ratio": round(ratio, 4), "background": background, "gradient": stops, "layers": layers,
             "debug": debug_picture(rgb, layers, raw_blocks, raw_logos),
-            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}, "model": vlm_name, "build": "wan-fix90"}
+            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}, "model": vlm_name, "build": "wan-fix91", "clip_status": clip_status}

@@ -8,6 +8,7 @@ import os
 
 CLIP_ID = os.environ.get("CLIP_ID", "openai/clip-vit-base-patch32")
 _m = {}
+LAST_ERROR = [""]
 LOGO = ["a brand logo", "a company logo with a symbol", "a logo of a brand name in a custom designed lettering", "an emblem or badge"]
 TEXT = ["a line of plain text", "a paragraph of small text", "a headline in an ordinary font", "a short caption", "a price or a discount label", "a button with a word on it"]
 
@@ -43,5 +44,6 @@ def logo_probs(img, boxes):
             p = m["model"](**inp).logits_per_image.softmax(dim=1).cpu().numpy()
         return [float(r[:len(LOGO)].sum()) for r in p]
     except Exception as e:
-        print("[clip] failed:", repr(e)[:300], flush=True)
+        LAST_ERROR[0] = repr(e)[:300]
+        print("[clip] failed:", LAST_ERROR[0], flush=True)
         return None
