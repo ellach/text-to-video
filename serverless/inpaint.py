@@ -170,7 +170,7 @@ def smooth_backdrop(img, mask, margin=0.05):
             fld[~hv] = small[wt > 0].mean(0) if (wt > 0).any() else 128
         return fld
     n_c, lab = cv2.connectedComponents(m.astype(np.uint8), connectivity=8)
-    field = np.zeros_like(small)
+    field = small.copy()                      # outside the holes the picture itself (zeros there would darken the edges when the field is smoothed)
     done = np.zeros((sh, sw), bool)
     if 1 < n_c <= 30:
         kz = max(5, int(0.12 * sw) | 1)
