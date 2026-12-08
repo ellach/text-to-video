@@ -161,6 +161,20 @@ def read_text(rgb):
             rows.append(list(b))
     lines = [{"text": read_line_text(rgb, r), "box": r, "plate": bool(find_plate(rgb, r))} for r in rows]   # a line on a solid label never joins the lines around it
     lines.sort(key=lambda l: (l["box"][1], l["box"][0]))
+    # A line that LOOKS like a logo (a brand lockup, a stylized name) never joins the lines around it: otherwise a whole headline area,
+    # logos included, becomes one text block and the logo is lost in it.
+    for ln in lines:
+        ln["logoish"] = False
+    if len(lines) >= 2:
+        try:
+            import template_clip as CL
+            from PIL import Image as _Im
+            pr = CL.logo_probs(_Im.fromarray(rgb), [l["box"] for l in lines])
+            if pr:
+                for ln, p_ in zip(lines, pr):
+                    ln["logoish"] = p_ > 0.6
+        except Exception as e:
+            print("[analyze] line logo check skipped:", repr(e)[:150], flush=True)
     blocks = []
     for ln in lines:
         x0, y0, x1, y1 = ln["box"]
@@ -173,7 +187,7 @@ def read_text(rgb):
             same_size = 0.62 <= h / lh <= 1.6
             overlap = min(x1, bx1) - max(x0, bx0)
             aligned = overlap > 0.3 * min(x1 - x0, bx1 - bx0)
-            if same_size and aligned and -0.2 * lh <= gap <= 0.9 * lh and ln["plate"] == b["lines"][0]["plate"]:
+            if same_size and aligned and -0.2 * lh <= gap <= 0.9 * lh and ln["plate"] == b["lines"][0]["plate"] and not ln["logoish"] and not b["lines"][0]["logoish"]:
                 b["lines"].append(ln)
                 b["box"] = [min(bx0, x0), min(by0, y0), max(bx1, x1), max(by1, y1)]
                 b["lh"] = float(np.mean([l["box"][3] - l["box"][1] for l in b["lines"]]))
@@ -827,4 +841,4 @@ def analyze(img):
     aspect = "landscape" if ratio > 1.3 else "story" if ratio < 0.62 else "portrait" if ratio < 0.9 else "square"
     return {"aspect": aspect, "ratio": round(ratio, 4), "background": background, "gradient": stops, "layers": layers,
             "debug": debug_picture(rgb, layers, raw_blocks, raw_logos),
-            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}, "model": vlm_name, "build": "aaa-fix5", "clip_status": clip_status}
+            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}, "model": vlm_name, "build": "aaa-fix6", "clip_status": clip_status}
