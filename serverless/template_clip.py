@@ -65,3 +65,29 @@ def logo_probs(img, boxes):
         LAST_ERROR[0] = repr(e)[:300]
         print("[clip] failed:", LAST_ERROR[0], flush=True)
         return None
+
+
+def image_sims(img, boxes_a, boxes_b):
+    """Cosine similarity of the CLIP picture embeddings of crops: [[sim(a_i, b_j)]], or None when it cannot run. The same brand mark
+    printed twice (on a card and in a corner) looks alike; another brand's mark does not."""
+    if not enabled() or not boxes_a or not boxes_b:
+        return None
+    try:
+        import torch
+        m = _load()
+        W, H = img.size
+        def crop(b):
+            x0, y0, x1, y1 = b
+            return img.crop((int(max(0, x0)), int(max(0, y0)), int(min(W, x1)), int(min(H, y1)))).convert("RGB")
+        ims = [crop(b) for b in list(boxes_a) + list(boxes_b)]
+        inp = m["proc"](images=ims, return_tensors="pt").to(m["dev"])
+        with torch.no_grad():
+            e = m["model"].get_image_features(**inp)
+            e = e / e.norm(dim=-1, keepdim=True)
+        e = e.cpu().numpy()
+        ea, eb = e[:len(boxes_a)], e[len(boxes_a):]
+        return (ea @ eb.T).tolist()
+    except Exception as ex:
+        LAST_ERROR[0] = repr(ex)[:300]
+        print("[clip] image_sims failed:", LAST_ERROR[0], flush=True)
+        return None

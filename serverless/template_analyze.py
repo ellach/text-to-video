@@ -837,8 +837,25 @@ def analyze(img):
                        "plate": plate, "plate_icon": plate_icon(rgb, plate, s_["b"]["box"]) if plate else None, "rotation": (plate or {}).get("rotation", 0),
                        "clip": round(clip_p[id(s_["b"])], 2) if id(s_["b"]) in clip_p else None})
 
+    # Is a mark printed on an object (a card, a coin, an app icon) the SAME brand as a free-standing logo of the template? The user's logo
+    # replaces only a mark that is: a partner's or an app's mark on an object stays as it is.
+    try:
+        import template_clip as CL2
+        lg_l = [l for l in layers if l["type"] == "logo"]
+        free_l = [l for l in lg_l if not l.get("on_object")]
+        on_l = [l for l in lg_l if l.get("on_object")]
+        if free_l and on_l:
+            bx = lambda l: [l["x"] * W, l["y"] * H, (l["x"] + l["w"]) * W, (l["y"] + l["h"]) * H]
+            sm_ = CL2.image_sims(img, [bx(l) for l in on_l], [bx(l) for l in free_l])
+            if sm_:
+                for l, row in zip(on_l, sm_):
+                    l["brand_sim"] = round(max(row), 2)
+                    print("[clip] on-object logo", [round(l[k], 2) for k in ("x", "y", "w", "h")], "brand_sim=%.2f" % max(row), flush=True)
+    except Exception as e:
+        print("[analyze] brand similarity skipped:", repr(e)[:150], flush=True)
+
     ratio = W / H
     aspect = "landscape" if ratio > 1.3 else "story" if ratio < 0.62 else "portrait" if ratio < 0.9 else "square"
     return {"aspect": aspect, "ratio": round(ratio, 4), "background": background, "gradient": stops, "layers": layers,
             "debug": debug_picture(rgb, layers, raw_blocks, raw_logos),
-            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}, "model": vlm_name, "build": "aaa-fix6", "clip_status": clip_status}
+            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}, "model": vlm_name, "build": "aaa-fix7", "clip_status": clip_status}

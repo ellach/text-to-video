@@ -155,23 +155,49 @@ def smooth_backdrop(img, mask, margin=0.05):
     if w.sum() < 20:                      # almost everything is erased: use whatever is not erased
         w = (~m).astype(np.float32)
     # Bright or very different objects that stay in the picture (a white button, a sticker) must not bleed into the fill:
-    # leave out clean pixels far from the typical backdrop colour, when enough of the picture remains.
-    typ = np.median(small[w > 0], axis=0) if (w > 0).any() else None
-    if typ is not None:
-        far = np.abs(small - typ).max(axis=2) > 70
-        w2 = w * (~far)
-        if w2.sum() > 0.3 * w.sum():
-            w = w2
+    # leave out clean pixels far from the colour AROUND THE HOLE (not the typical colour of the whole picture: a cream sky and an orange
+    # ground are both backdrop, and a hole in the cream must be filled with cream).
+    def build(wt, region):
+        fld = np.zeros_like(small)
+        hv = np.zeros((sh, sw), bool)
+        for sigma in (2, 4, 8, 16, 32, 64):
+            num = cv2.GaussianBlur(small * wt[..., None], (0, 0), sigma)
+            den = cv2.GaussianBlur(wt, (0, 0), sigma)
+            ok = (den > 0.05) & ~hv
+            fld[ok] = num[ok] / den[ok][:, None]
+            hv |= ok
+        if not hv[region].all():
+            fld[~hv] = small[wt > 0].mean(0) if (wt > 0).any() else 128
+        return fld
+    n_c, lab = cv2.connectedComponents(m.astype(np.uint8), connectivity=8)
     field = np.zeros_like(small)
-    have = np.zeros((sh, sw), bool)
-    for sigma in (2, 4, 8, 16, 32, 64):
-        num = cv2.GaussianBlur(small * w[..., None], (0, 0), sigma)
-        den = cv2.GaussianBlur(w, (0, 0), sigma)
-        ok = (den > 0.05) & ~have
-        field[ok] = num[ok] / den[ok][:, None]
-        have |= ok
-    if not have.all():
-        field[~have] = small[w > 0].mean(0) if (w > 0).any() else 128
+    done = np.zeros((sh, sw), bool)
+    if 1 < n_c <= 30:
+        kz = max(5, int(0.12 * sw) | 1)
+        for ci in range(1, n_c):
+            mc_ = lab == ci
+            zone = (cv2.dilate(mc_.astype(np.uint8), np.ones((kz, kz), np.uint8)) > 0) & ~bad
+            if zone.sum() < 10:
+                continue
+            typ_c = np.median(small[zone], axis=0)
+            wc = w * (np.abs(small - typ_c).max(axis=2) <= 70)
+            if wc.sum() < 20:
+                continue
+            fc = build(wc, mc_)
+            field[mc_] = fc[mc_]
+            done |= mc_
+    rest = m & ~done
+    if rest.any() or not done.any():
+        typ = np.median(small[w > 0], axis=0) if (w > 0).any() else None
+        w2 = w
+        if typ is not None:
+            w2c = w * (np.abs(small - typ).max(axis=2) <= 70)
+            if w2c.sum() > 0.3 * w.sum():
+                w2 = w2c
+        fr = build(w2, rest if rest.any() else m)
+        field[rest] = fr[rest]
+        if not done.any():
+            field = fr
     field = cv2.GaussianBlur(field, (0, 0), 2)
     return cv2.resize(field, (W, H), interpolation=cv2.INTER_CUBIC)
 
