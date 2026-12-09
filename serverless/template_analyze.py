@@ -32,6 +32,8 @@ class AnalyzeError(Exception):
 import cv2
 import numpy as np
 
+SCORES = []     # what the logo-vs-text classifier said about every line and block (sent back for the debug recording)
+
 def repeat_score(rgb, box, scales=(0.45,0.6,0.75,0.9,1.0,1.15,1.35,1.6,2.0)):
     """How well a crop of the template appears again elsewhere in the same template (a logo is printed twice: corner and box, card and coin)."""
     H0, W0 = rgb.shape[:2]
@@ -200,6 +202,7 @@ def read_text(rgb):
             if pr:
                 for ln, p_ in zip(lines, pr):
                     ln["logoish"] = p_ > 0.6
+                    SCORES.append({"what": "line", "box": [round(float(v)) for v in ln["box"]], "p": round(float(p_), 2)})
         except Exception as e:
             print("[analyze] line logo check skipped:", repr(e)[:150], flush=True)
     blocks = []
@@ -540,6 +543,7 @@ def plate_icon(rgb, plate, box):
 
 
 def analyze(img):
+    SCORES.clear()
     """Only what the models find, with no sorting rules: text boxes (OCR detector), the person, products and logos
     (Grounding DINO), the person's exact outline (SAM) and the background colours (pixels no box covers)."""
     img = img.convert("RGB")
@@ -582,6 +586,7 @@ def analyze(img):
         if pr:
             for b, p_ in zip(cand, pr):
                 clip_p[id(b)] = p_
+                SCORES.append({"what": "block", "box": [round(float(v)) for v in b["box"]], "p": round(float(p_), 2), "lines": len(b["lines"])})
                 print("[clip] block", [int(v) for v in b["box"]], "logo=%.2f" % p_, flush=True)
             def _message(b_):
                 # A message is text, a name is a logo: three words or more, or a number in it ("3 winners", "50% off"), is a headline however
@@ -896,4 +901,4 @@ def analyze(img):
     aspect = "landscape" if ratio > 1.3 else "story" if ratio < 0.62 else "portrait" if ratio < 0.9 else "square"
     return {"aspect": aspect, "ratio": round(ratio, 4), "background": background, "gradient": stops, "layers": layers,
             "debug": debug_picture(rgb, layers, raw_blocks, raw_logos),
-            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}, "model": vlm_name, "build": "aaa-fix21", "clip_status": clip_status}
+            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}, "model": vlm_name, "build": "aaa-fix22", "clip_status": clip_status, "scores": list(SCORES)[:60]}
