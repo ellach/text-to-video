@@ -578,7 +578,7 @@ def analyze(img):
         import template_clip as CL
         cand = [b for b in blocks if len(b["lines"]) <= 2 and (b["box"][2] - b["box"][0]) * (b["box"][3] - b["box"][1]) <= 0.1 * W * H]
         pr = CL.logo_probs(img, [b["box"] for b in cand])
-        clip_status = "ok" if pr else ("failed: " + (CL.LAST_ERROR[0] or "no answer (off or no candidates)"))
+        clip_status = ("ok; classifier: " + __import__("template_logoclf").STATUS[0]) if pr else ("failed: " + (CL.LAST_ERROR[0] or "no answer (off or no candidates)"))
         if pr:
             for b, p_ in zip(cand, pr):
                 clip_p[id(b)] = p_
@@ -896,4 +896,4 @@ def analyze(img):
     aspect = "landscape" if ratio > 1.3 else "story" if ratio < 0.62 else "portrait" if ratio < 0.9 else "square"
     return {"aspect": aspect, "ratio": round(ratio, 4), "background": background, "gradient": stops, "layers": layers,
             "debug": debug_picture(rgb, layers, raw_blocks, raw_logos),
-            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}, "model": vlm_name, "build": "aaa-fix20", "clip_status": clip_status}
+            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}, "model": vlm_name, "build": "aaa-fix21", "clip_status": clip_status}

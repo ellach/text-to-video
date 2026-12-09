@@ -57,6 +57,15 @@ def logo_probs(img, boxes):
         for x0, y0, x1, y1 in boxes:
             px, py = 0.12 * (x1 - x0), 0.12 * (y1 - y0)
             crops.append(img.crop((int(max(0, x0 - px)), int(max(0, y0 - py)), int(min(W, x1 + px)), int(min(H, y1 + py)))).convert("RGB"))
+        try:      # the classifier trained on real logos and rendered headlines decides when it is present; CLIP's zero-shot guess is the fallback
+            import template_logoclf as LC
+            pc = LC.probs(crops)
+            if pc is not None:
+                for b_, p_ in zip(boxes, pc):
+                    print("[logoclf] box", [int(v) for v in b_], "logo=%.2f" % p_, flush=True)
+                return pc
+        except Exception as e_:
+            print("[logoclf] skipped:", repr(e_)[:160], flush=True)
         inp = m["proc"](text=LOGO + TEXT, images=crops, return_tensors="pt", padding=True).to(m["dev"])
         with torch.no_grad():
             p = m["model"](**inp).logits_per_image.softmax(dim=1).cpu().numpy()
