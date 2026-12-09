@@ -388,6 +388,7 @@ def _extract_objects(img, foreground, keep, replace=None, spare=None, stamp=None
     if (not kb and replace is None) or fg is None or not fg.any():
         return []
     rb = [(int(k[0] * W), int(k[1] * H), int((k[0] + k[2]) * W), int((k[1] + k[3]) * H)) for k in (replace or []) if isinstance(k, (list, tuple)) and len(k) == 4]
+    pb = [(int(k[0] * W), int(k[1] * H), int((k[0] + k[2]) * W), int((k[1] + k[3]) * H)) for k in (place or []) if isinstance(k, (list, tuple)) and len(k) == 4]
     text_px = None
     if replace is not None:
         text_px = np.zeros((H, W), bool)
@@ -423,6 +424,9 @@ def _extract_objects(img, foreground, keep, replace=None, spare=None, stamp=None
                 # (a piece that is erased from the backdrop and not given back is simply lost)
                 if float(np.asarray(img)[comp].reshape(-1, 3).std(axis=0).mean()) < 32.0:
                     continue
+            # a piece that lies in the place of the user's logo is the template's own logo: it goes, it does not come back as an object
+            if pb and sum(int(comp[max(0, b[1]):b[3], max(0, b[0]):b[2]].sum()) for b in pb) / area > 0.5 and kin / area <= 0.5:
+                continue
             gone = sum(int(comp[max(0, b[1]):b[3], max(0, b[0]):b[2]].sum()) for b in rb)
             if gone / area <= 0.35:
                 comps.append(comp)

@@ -556,8 +556,13 @@ def analyze(img):
             for b, p_ in zip(cand, pr):
                 clip_p[id(b)] = p_
                 print("[clip] block", [int(v) for v in b["box"]], "logo=%.2f" % p_, flush=True)
+            def _message(b_):
+                # A message is text, a name is a logo: three words or more, or a number in it ("3 winners", "50% off"), is a headline however
+                # fancy its lettering is. (A logo is a name: one or two words, no figures.)
+                t_ = " ".join(str(l_.get("text") or "") for l_ in b_["lines"]).strip()
+                return bool(t_) and (len(t_.split()) >= 3 or any(ch.isdigit() for ch in t_))
             for b, p_ in zip(cand, pr):
-                if p_ > 0.7:
+                if p_ > 0.7 and not _message(b):
                     blocks.remove(b)
                     logos.append({"kind": "logo", "score": 1.0, "box": list(b["box"]), "on_object": on_prod(b), "vlm": True, "clip": round(p_, 2)})
         lp = CL.logo_probs(img, [l["box"] for l in logos if not l.get("vlm")]) if logos else None
@@ -858,4 +863,4 @@ def analyze(img):
     aspect = "landscape" if ratio > 1.3 else "story" if ratio < 0.62 else "portrait" if ratio < 0.9 else "square"
     return {"aspect": aspect, "ratio": round(ratio, 4), "background": background, "gradient": stops, "layers": layers,
             "debug": debug_picture(rgb, layers, raw_blocks, raw_logos),
-            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}, "model": vlm_name, "build": "aaa-fix18", "clip_status": clip_status}
+            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}, "model": vlm_name, "build": "aaa-fix19", "clip_status": clip_status}
