@@ -46,13 +46,39 @@ def _ink(img, box, pad=6):
     return m
 
 
-def find_masks(img, foreground, keep=None, spare=None):
+def _protected(fg, spare, place, W, H):
+    """Foreground pieces that stay exactly as they are: those that lie (mostly) inside a place the user wants left alone (a partner's logo,
+    an app icon). A piece that is mostly inside the place where the user's own logo goes is what is being replaced, so it is never protected."""
+    import cv2
+    sb = [(int(k[0] * W), int(k[1] * H), int((k[0] + k[2]) * W), int((k[1] + k[3]) * H)) for k in (spare or []) if isinstance(k, (list, tuple)) and len(k) == 4]
+    pb = [(int(k[0] * W), int(k[1] * H), int((k[0] + k[2]) * W), int((k[1] + k[3]) * H)) for k in (place or []) if isinstance(k, (list, tuple)) and len(k) == 4]
+    if not sb or fg is None or not fg.any():
+        return []
+    n, lab = cv2.connectedComponents(fg.astype(np.uint8), connectivity=8)
+    out = []
+    for i in range(1, n):
+        comp = lab == i
+        area = int(comp.sum())
+        if not area:
+            continue
+        in_spare = sum(int(comp[max(0, b[1]):b[3], max(0, b[0]):b[2]].sum()) for b in sb)
+        in_place = sum(int(comp[max(0, b[1]):b[3], max(0, b[0]):b[2]].sum()) for b in pb)
+        if in_spare / area > 0.35 and in_place / area < 0.35:
+            out.append(comp)
+    return out
+
+
+def find_masks(img, foreground, keep=None, spare=None, place=None):
     """Text boxes (OCR, any language) and the foreground: whatever stands out from the backdrop (people, products, a coin...).
     No list of object names: the foreground model decides what is an object and what is the backdrop."""
     import template_models as TM
     words = TM.ocr(img)
     fg = foreground(img)
     W, H = img.size
+    if fg is not None and fg.any() and spare:
+        fg = fg.copy()
+        for comp in _protected(fg, spare, place, W, H):      # a partner's logo, an app icon: not erased, not cut out, it stays in the picture
+            fg[comp] = False
     # places the template's own logos sit at, when the user has no logo of his own: nothing is erased there
     sb = [(k[0] * W, k[1] * H, (k[0] + k[2]) * W, (k[1] + k[3]) * H) for k in (spare or []) if isinstance(k, (list, tuple)) and len(k) == 4]
     in_spare = lambda bx: any(b[0] <= (bx[0] + bx[2]) / 2 <= b[2] and b[1] <= (bx[1] + bx[3]) / 2 <= b[3] for b in sb)
@@ -319,7 +345,7 @@ def lama_fill(img, mask):
     return _get_lama()(img, Image.fromarray(mask)).convert("RGB").crop((0, 0, img.width, img.height))
 
 
-def _extract_objects(img, foreground, keep, replace=None, spare=None, stamp=None, brand=None):
+def _extract_objects(img, foreground, keep, replace=None, spare=None, stamp=None, brand=None, place=None):
     """The objects of the template that stay (the box): each one cut out of the ORIGINAL picture with its alpha, the printed text and
     logos on it removed (its embossed details stay). They are given back as layers; the background itself has them erased."""
     import cv2
@@ -336,6 +362,10 @@ def _extract_objects(img, foreground, keep, replace=None, spare=None, stamp=None
         for w_ in TM.ocr(img):
             tx0, ty0, tx1, ty1 = [int(v) for v in w_["box"]]
             text_px[max(0, ty0):ty1, max(0, tx0):tx1] = True
+    if spare:
+        fg = fg.copy()
+        for comp_ in _protected(fg, spare, place, W, H):
+            fg[comp_] = False
     n, lab = cv2.connectedComponents(fg.astype(np.uint8), connectivity=8)
     comps = []
     for i in range(1, n):
@@ -497,7 +527,7 @@ def _extract_objects(img, foreground, keep, replace=None, spare=None, stamp=None
     return out
 
 
-def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None, spare=None, replace=None, stamp=None, brand=None):
+def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None, spare=None, replace=None, stamp=None, brand=None, place=None):
     """Returns (clean_picture, mask_picture, info). Text, logos and objects are erased and filled by an inpainting model;
     everything outside the erased area stays exactly as it was. A second pass looks again for anything left over."""
     import cv2
@@ -508,7 +538,7 @@ def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None, sp
     kept_objects = []
     if keep or replace is not None:
         try:
-            kept_objects = _extract_objects(img, foreground, keep, replace, spare, stamp, brand)
+            kept_objects = _extract_objects(img, foreground, keep, replace, spare, stamp, brand, place)
         except Exception as e:
             print("object extraction failed:", repr(e)[:300], flush=True)
     keep = None
@@ -516,7 +546,7 @@ def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None, sp
     _t0 = _t.time()
     for _pi in range(passes):
         _t1 = _t.time()
-        words, masks, fine = find_masks(cur, foreground, None, spare)
+        words, masks, fine = find_masks(cur, foreground, None, spare, place)
         print(f"[time] clean pass {_pi + 1}: find_masks {_t.time() - _t1:.1f}s (total so far {_t.time() - _t0:.1f}s)", flush=True)
         # Objects that stay are given back as cut-out layers right on top of their place: the background under them is erased only
         # up to their own outline, not grown wide (a wide flat ring around them shows against the real backdrop).
