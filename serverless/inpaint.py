@@ -434,7 +434,9 @@ def _extract_objects(img, foreground, keep, replace=None, spare=None, stamp=None
                     rest[max(0, b[1]):b[3], max(0, b[0]):b[2]] = False
                 # Only what lies in a place the page said STAYS is kept: the rest is an edge of the replaced picture (a strip of hair, a sliver of
                 # the coin she holds) and would show as a ghost next to the user's photo.
-                if kb:
+                if not kb:
+                    rest[:] = False        # nothing is meant to stay: what sticks out of the replaced boxes is the rest of those same things
+                else:
                     near = np.zeros((H, W), bool)
                     mg = max(6, int(0.012 * W))
                     for b in kb:
