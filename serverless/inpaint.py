@@ -358,6 +358,9 @@ def lama_fill(img, mask):
     return _get_lama()(img, Image.fromarray(mask)).convert("RGB").crop((0, 0, img.width, img.height))
 
 
+LAST_DEBUG = []     # what was decided for every foreground piece of the last template (sent back for the debug recording)
+
+
 def _extract_objects(img, foreground, keep, replace=None, spare=None, stamp=None, brand=None, place=None):
     """The objects of the template that stay (the box): each one cut out of the ORIGINAL picture with its alpha, the printed text and
     logos on it removed (its embossed details stay). They are given back as layers; the background itself has them erased."""
@@ -365,6 +368,7 @@ def _extract_objects(img, foreground, keep, replace=None, spare=None, stamp=None
     import template_models as TM
     W, H = img.size
     kb = [(int(k[0] * W), int(k[1] * H), int((k[0] + k[2]) * W), int((k[1] + k[3]) * H)) for k in (keep or []) if isinstance(k, (list, tuple)) and len(k) == 4]
+    LAST_DEBUG.clear()
     fg = foreground(img)
     if (not kb and replace is None) or fg is None or not fg.any():
         return []
@@ -384,6 +388,15 @@ def _extract_objects(img, foreground, keep, replace=None, spare=None, stamp=None
     for i in range(1, n):
         comp = lab == i
         area = int(comp.sum())
+        if area >= 0.0004 * W * H:
+            ys_d, xs_d = np.where(comp)
+            _d = {"box": [round(float(xs_d.min()) / W, 3), round(float(ys_d.min()) / H, 3), round(float(xs_d.max() + 1 - xs_d.min()) / W, 3), round(float(ys_d.max() + 1 - ys_d.min()) / H, 3)],
+                  "area": round(area / float(W * H), 4)}
+            if text_px is not None:
+                _d["text"] = round(float((comp & text_px).sum()) / area, 2)
+            _d["in_keep"] = round(sum(int(comp[max(0, b[1]):b[3], max(0, b[0]):b[2]].sum()) for b in kb) / area, 2)
+            _d["in_replace"] = round(sum(int(comp[max(0, b[1]):b[3], max(0, b[0]):b[2]].sum()) for b in rb) / area, 2)
+            LAST_DEBUG.append(_d)
         if replace is not None:
             # everything in the picture stays except the photo places the user fills with his own photo (a flying coin, a small prop: all stay)
             if area < 0.0015 * W * H:
