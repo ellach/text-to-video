@@ -68,7 +68,7 @@ def _protected(fg, spare, place, W, H):
     return out
 
 
-def find_masks(img, foreground, keep=None, spare=None, place=None, hold=None):
+def find_masks(img, foreground, keep=None, spare=None, place=None, hold=None, texts=None):
     """Text boxes (OCR, any language) and the foreground: whatever stands out from the backdrop (people, products, a coin...).
     No list of object names: the foreground model decides what is an object and what is the backdrop."""
     import template_models as TM
@@ -83,6 +83,14 @@ def find_masks(img, foreground, keep=None, spare=None, place=None, hold=None):
     sb = [(k[0] * W, k[1] * H, (k[0] + k[2]) * W, (k[1] + k[3]) * H) for k in (spare or []) if isinstance(k, (list, tuple)) and len(k) == 4]
     in_spare = lambda bx: any(b[0] <= (bx[0] + bx[2]) / 2 <= b[2] and b[1] <= (bx[1] + bx[3]) / 2 <= b[3] for b in sb)
     words = [w for w in words if not in_spare(w["box"])]
+    # Only what the user's own content REPLACES is erased: the words inside the text places the page declared (with a little margin), and
+    # the one logo place. Writing or marks anywhere else (a partner's big name that no logo box covers) stay as they are, never smeared.
+    tb = [(k[0] * W - 0.012 * W, k[1] * H - 0.012 * H, (k[0] + k[2]) * W + 0.012 * W, (k[1] + k[3]) * H + 0.012 * H) for k in (texts or []) if isinstance(k, (list, tuple)) and len(k) == 4]
+    in_text = lambda bx: any(b[0] <= (bx[0] + bx[2]) / 2 <= b[2] and b[1] <= (bx[1] + bx[3]) / 2 <= b[3] for b in tb)
+    pbx = [(k[0] * W - 0.01 * W, k[1] * H - 0.01 * H, (k[0] + k[2]) * W + 0.01 * W, (k[1] + k[3]) * H + 0.01 * H) for k in (place or []) if isinstance(k, (list, tuple)) and len(k) == 4]
+    in_place = lambda bx: any(b[0] <= (bx[0] + bx[2]) / 2 <= b[2] and b[1] <= (bx[1] + bx[3]) / 2 <= b[3] for b in pbx)
+    if tb:
+        words = [w for w in words if in_text(w["box"]) or in_place(w["box"])]
     # Places the page said STAY that the object step could not cut out (the foreground model did not see them): nothing in them is erased, whatever
     # is printed on them and whatever the foreground model says about them later.
     hb = [(k[0] * W, k[1] * H, (k[0] + k[2]) * W, (k[1] + k[3]) * H) for k in (hold or []) if isinstance(k, (list, tuple)) and len(k) == 4]
@@ -123,6 +131,8 @@ def find_masks(img, foreground, keep=None, spare=None, place=None, hold=None):
         x0, y0, x1, y1 = [int(v) for v in d["box"]]
         if in_spare(d["box"]) or in_hold(d["box"]):
             continue
+        if tb and pbx and not in_place(d["box"]):          # with the user's logo only the one logo place is replaced
+            continue
         if any(b[0] <= (x0 + x1) / 2 <= b[2] and b[1] <= (y0 + y1) / 2 <= b[3] for b in kb):
             if _strong(img, d["box"]):
                 fine.append(_ink(img, d["box"]))
@@ -139,6 +149,12 @@ def find_masks(img, foreground, keep=None, spare=None, place=None, hold=None):
                 m = np.zeros((H, W), bool)
                 m[max(0, y0):y1, max(0, x0):x1] = True
                 masks.append(m)
+    # the printed ink inside every declared text place goes too, also where the word reader missed a word (a small last line)
+    for k in (texts or []):
+        if isinstance(k, (list, tuple)) and len(k) == 4:
+            bx = (k[0] * W, k[1] * H, (k[0] + k[2]) * W, (k[1] + k[3]) * H)
+            if (bx[2] - bx[0]) * (bx[3] - bx[1]) < 0.3 * W * H and not in_spare([bx[0], bx[1], bx[2], bx[3]]) and not in_hold([bx[0], bx[1], bx[2], bx[3]]):
+                masks.append(_ink(img, bx))
     return words, masks, fine
 
 
@@ -376,7 +392,7 @@ def lama_fill(img, mask):
 LAST_DEBUG = []     # what was decided for every foreground piece of the last template (sent back for the debug recording)
 
 
-def _extract_objects(img, foreground, keep, replace=None, spare=None, stamp=None, brand=None, place=None):
+def _extract_objects(img, foreground, keep, replace=None, spare=None, stamp=None, brand=None, place=None, texts=None):
     """The objects of the template that stay (the box): each one cut out of the ORIGINAL picture with its alpha, the printed text and
     logos on it removed (its embossed details stay). They are given back as layers; the background itself has them erased."""
     import cv2
@@ -604,7 +620,7 @@ def _extract_objects(img, foreground, keep, replace=None, spare=None, stamp=None
     return out
 
 
-def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None, spare=None, replace=None, stamp=None, brand=None, place=None):
+def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None, spare=None, replace=None, stamp=None, brand=None, place=None, texts=None):
     """Returns (clean_picture, mask_picture, info). Text, logos and objects are erased and filled by an inpainting model;
     everything outside the erased area stays exactly as it was. A second pass looks again for anything left over."""
     import cv2
@@ -631,7 +647,7 @@ def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None, sp
     _t0 = _t.time()
     for _pi in range(passes):
         _t1 = _t.time()
-        words, masks, fine = find_masks(cur, foreground, None, spare, place, hold)
+        words, masks, fine = find_masks(cur, foreground, None, spare, place, hold, texts)
         print(f"[time] clean pass {_pi + 1}: find_masks {_t.time() - _t1:.1f}s (total so far {_t.time() - _t0:.1f}s)", flush=True)
         # Objects that stay are given back as cut-out layers right on top of their place: the background under them is erased only
         # up to their own outline, not grown wide (a wide flat ring around them shows against the real backdrop).
