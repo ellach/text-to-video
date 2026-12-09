@@ -68,7 +68,7 @@ def _protected(fg, spare, place, W, H):
     return out
 
 
-def find_masks(img, foreground, keep=None, spare=None, place=None):
+def find_masks(img, foreground, keep=None, spare=None, place=None, hold=None):
     """Text boxes (OCR, any language) and the foreground: whatever stands out from the backdrop (people, products, a coin...).
     No list of object names: the foreground model decides what is an object and what is the backdrop."""
     import template_models as TM
@@ -83,6 +83,21 @@ def find_masks(img, foreground, keep=None, spare=None, place=None):
     sb = [(k[0] * W, k[1] * H, (k[0] + k[2]) * W, (k[1] + k[3]) * H) for k in (spare or []) if isinstance(k, (list, tuple)) and len(k) == 4]
     in_spare = lambda bx: any(b[0] <= (bx[0] + bx[2]) / 2 <= b[2] and b[1] <= (bx[1] + bx[3]) / 2 <= b[3] for b in sb)
     words = [w for w in words if not in_spare(w["box"])]
+    # Places the page said STAY that the object step could not cut out (the foreground model did not see them): nothing in them is erased, whatever
+    # is printed on them and whatever the foreground model says about them later.
+    hb = [(k[0] * W, k[1] * H, (k[0] + k[2]) * W, (k[1] + k[3]) * H) for k in (hold or []) if isinstance(k, (list, tuple)) and len(k) == 4]
+    in_hold = lambda bx: any(b[0] <= (bx[0] + bx[2]) / 2 <= b[2] and b[1] <= (bx[1] + bx[3]) / 2 <= b[3] for b in hb)
+    if hb:
+        words = [w for w in words if not in_hold(w["box"])]
+        if fg is not None and fg.any():
+            import cv2
+            n_h, lab_h = cv2.connectedComponents(fg.astype(np.uint8), connectivity=8)
+            fg = fg.copy()
+            for i_h in range(1, n_h):
+                comp_h = lab_h == i_h
+                a_h = int(comp_h.sum())
+                if a_h and sum(int(comp_h[max(0, int(b[1])):int(b[3]), max(0, int(b[0])):int(b[2])].sum()) for b in hb) / a_h > 0.35:
+                    fg[comp_h] = False
     fine = []
     kb = [(k[0] * W, k[1] * H, (k[0] + k[2]) * W, (k[1] + k[3]) * H) for k in (keep or []) if isinstance(k, (list, tuple)) and len(k) == 4]
     if kb:
@@ -106,7 +121,7 @@ def find_masks(img, foreground, keep=None, spare=None, place=None):
     # logos and brand marks are flat graphics, so the foreground model often misses them: ask the detector for them by name
     for d in TM.detect(img, "a logo. a watermark. a brand mark.", 0.25, 0.2):
         x0, y0, x1, y1 = [int(v) for v in d["box"]]
-        if in_spare(d["box"]):
+        if in_spare(d["box"]) or in_hold(d["box"]):
             continue
         if any(b[0] <= (x0 + x1) / 2 <= b[2] and b[1] <= (y0 + y1) / 2 <= b[3] for b in kb):
             if _strong(img, d["box"]):
@@ -589,12 +604,20 @@ def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None, sp
             kept_objects = _extract_objects(img, foreground, keep, replace, spare, stamp, brand, place)
         except Exception as e:
             print("object extraction failed:", repr(e)[:300], flush=True)
+    # places that stay but whose pieces could not be cut out as objects are held: nothing is erased inside them
+    hold = []
+    for k_ in (keep or []):
+        if isinstance(k_, (list, tuple)) and len(k_) == 4:
+            cx_, cy_ = int((k_[0] + k_[2] / 2) * img.width), int((k_[1] + k_[3] / 2) * img.height)
+            if not any(0 <= cy_ < ko["solid"].shape[0] and 0 <= cx_ < ko["solid"].shape[1] and ko["solid"][cy_, cx_] for ko in kept_objects):
+                hold.append(k_)
+    info["held"] = len(hold)
     keep = None
     import time as _t
     _t0 = _t.time()
     for _pi in range(passes):
         _t1 = _t.time()
-        words, masks, fine = find_masks(cur, foreground, None, spare, place)
+        words, masks, fine = find_masks(cur, foreground, None, spare, place, hold)
         print(f"[time] clean pass {_pi + 1}: find_masks {_t.time() - _t1:.1f}s (total so far {_t.time() - _t0:.1f}s)", flush=True)
         # Objects that stay are given back as cut-out layers right on top of their place: the background under them is erased only
         # up to their own outline, not grown wide (a wide flat ring around them shows against the real backdrop).
