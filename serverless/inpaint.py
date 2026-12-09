@@ -389,7 +389,10 @@ def _extract_objects(img, foreground, keep, replace=None, spare=None, stamp=None
             if area < 0.0015 * W * H:
                 continue
             if text_px is not None and float((comp & text_px).sum()) / area > 0.4:        # letters of a headline are text, not an object
-                continue
+                # ...but only when they are one flat colour: a product with a big printed label is also mostly "text", and it must come back as a layer
+                # (a piece that is erased from the backdrop and not given back is simply lost)
+                if float(np.asarray(img)[comp].reshape(-1, 3).std(axis=0).mean()) < 32.0:
+                    continue
             gone = sum(int(comp[b[1]:b[3], b[0]:b[2]].sum()) for b in rb)
             if gone / area <= 0.35:
                 comps.append(comp)
