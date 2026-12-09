@@ -432,6 +432,14 @@ def _extract_objects(img, foreground, keep, replace=None, spare=None, stamp=None
                 rest = comp.copy()
                 for b in rb:
                     rest[max(0, b[1]):b[3], max(0, b[0]):b[2]] = False
+                # Only what lies in a place the page said STAYS is kept: the rest is an edge of the replaced picture (a strip of hair, a sliver of
+                # the coin she holds) and would show as a ghost next to the user's photo.
+                if kb:
+                    near = np.zeros((H, W), bool)
+                    mg = max(6, int(0.012 * W))
+                    for b in kb:
+                        near[max(0, b[1] - mg):b[3] + mg, max(0, b[0] - mg):b[2] + mg] = True
+                    rest &= near
                 rest = cv2.morphologyEx(rest.astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
                 n2, lab2 = cv2.connectedComponents(rest, connectivity=8)
                 for j in range(1, n2):
