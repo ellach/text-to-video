@@ -388,7 +388,9 @@ def _extract_objects(img, foreground, keep, replace=None, spare=None, stamp=None
             # everything in the picture stays except the photo places the user fills with his own photo (a flying coin, a small prop: all stay)
             if area < 0.0015 * W * H:
                 continue
-            if text_px is not None and float((comp & text_px).sum()) / area > 0.4:        # letters of a headline are text, not an object
+            # a piece mostly inside a place the page said STAYS (the template's own products, coins...) is an object whatever is printed on it
+            kin = sum(int(comp[max(0, b[1]):b[3], max(0, b[0]):b[2]].sum()) for b in kb)
+            if kin / area <= 0.5 and text_px is not None and float((comp & text_px).sum()) / area > 0.4:        # letters of a headline are text, not an object
                 # ...but only when they are one flat colour: a product with a big printed label is also mostly "text", and it must come back as a layer
                 # (a piece that is erased from the backdrop and not given back is simply lost)
                 if float(np.asarray(img)[comp].reshape(-1, 3).std(axis=0).mean()) < 32.0:
