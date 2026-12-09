@@ -395,9 +395,26 @@ def _extract_objects(img, foreground, keep, replace=None, spare=None, stamp=None
                 # (a piece that is erased from the backdrop and not given back is simply lost)
                 if float(np.asarray(img)[comp].reshape(-1, 3).std(axis=0).mean()) < 32.0:
                     continue
-            gone = sum(int(comp[b[1]:b[3], b[0]:b[2]].sum()) for b in rb)
+            gone = sum(int(comp[max(0, b[1]):b[3], max(0, b[0]):b[2]].sum()) for b in rb)
             if gone / area <= 0.35:
                 comps.append(comp)
+            elif rb:
+                # A piece that is mostly the photo the user replaces (the woman) can be joined to things that stay (products on the shelf next to her
+                # feet). Without her place the rest is cut into its own pieces: those come back as objects, they are not lost with her.
+                rest = comp.copy()
+                for b in rb:
+                    rest[max(0, b[1]):b[3], max(0, b[0]):b[2]] = False
+                rest = cv2.morphologyEx(rest.astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+                n2, lab2 = cv2.connectedComponents(rest, connectivity=8)
+                for j in range(1, n2):
+                    sub = lab2 == j
+                    sa = int(sub.sum())
+                    if sa < 0.0015 * W * H:
+                        continue
+                    kin2 = sum(int(sub[max(0, b[1]):b[3], max(0, b[0]):b[2]].sum()) for b in kb)
+                    if kin2 / sa <= 0.5 and text_px is not None and float((sub & text_px).sum()) / sa > 0.4:
+                        continue
+                    comps.append(sub)
             continue
         if area < 0.01 * W * H:
             continue
