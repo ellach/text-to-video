@@ -116,6 +116,14 @@ def find_masks(img, foreground, keep=None, spare=None, place=None):
             m = np.zeros((img.height, img.width), bool)
             m[max(0, y0):y1, max(0, x0):x1] = True
             masks.append(m)
+    # The place the page chose for the user's own logo is erased whatever the detectors saw there: what is replaced is always taken out.
+    for k in (place or []):
+        if isinstance(k, (list, tuple)) and len(k) == 4:
+            x0, y0, x1, y1 = int(k[0] * W), int(k[1] * H), int((k[0] + k[2]) * W), int((k[1] + k[3]) * H)
+            if x1 > x0 and y1 > y0 and (x1 - x0) * (y1 - y0) < 0.25 * W * H:
+                m = np.zeros((H, W), bool)
+                m[max(0, y0):y1, max(0, x0):x1] = True
+                masks.append(m)
     return words, masks, fine
 
 
