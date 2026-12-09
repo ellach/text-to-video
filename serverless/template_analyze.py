@@ -29,6 +29,33 @@ class AnalyzeError(Exception):
 
 
 # ------------------------------------------------------------------ model loading
+import cv2
+import numpy as np
+
+def repeat_score(rgb, box, scales=(0.45,0.6,0.75,0.9,1.0,1.15,1.35,1.6,2.0)):
+    """How well a crop of the template appears again elsewhere in the same template (a logo is printed twice: corner and box, card and coin)."""
+    H0, W0 = rgb.shape[:2]
+    k = 640.0 / max(H0, W0)
+    g = cv2.cvtColor(cv2.resize(rgb, None, fx=k, fy=k, interpolation=cv2.INTER_AREA), cv2.COLOR_RGB2GRAY)
+    H, W = g.shape
+    x0, y0, x1, y1 = [int(v * k) for v in box]
+    x0, y0, x1, y1 = max(0, x0), max(0, y0), min(W, x1), min(H, y1)
+    if (x1 - x0) < 14 or (y1 - y0) < 14 or float(g[y0:y1, x0:x1].std()) < 18:
+        return 0.0
+    tp = g[y0:y1, x0:x1]
+    best = 0.0
+    for s in scales:
+        t = cv2.resize(tp, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
+        if t.shape[0] < 12 or t.shape[1] < 12 or t.shape[0] >= H or t.shape[1] >= W:
+            continue
+        r = cv2.matchTemplate(g, t, cv2.TM_CCOEFF_NORMED)
+        # not the crop itself: blank everything that overlaps the original place
+        px, py = int(0.15 * (x1 - x0)) + 4, int(0.15 * (y1 - y0)) + 4
+        r[max(0, y0 - t.shape[0] - py + 1):y1 + py, max(0, x0 - t.shape[1] - px + 1):x1 + px] = -1
+        best = max(best, float(r.max()))
+    return best
+
+
 def _dev():
     import torch
     return "cuda" if torch.cuda.is_available() else "cpu"
@@ -561,8 +588,14 @@ def analyze(img):
                 # fancy its lettering is. (A logo is a name: one or two words, no figures.)
                 t_ = " ".join(str(l_.get("text") or "") for l_ in b_["lines"]).strip()
                 return bool(t_) and (len(t_.split()) >= 3 or any(ch.isdigit() for ch in t_))
+            def _repeats(b_):
+                # a logo is printed more than once in a template (the corner and the box, the card and the coin); a headline is not
+                try:
+                    return repeat_score(np.asarray(img), b_["box"])
+                except Exception:
+                    return 0.0
             for b, p_ in zip(cand, pr):
-                if p_ > 0.7 and not _message(b):
+                if not _message(b) and (p_ > 0.7 or (p_ >= 0.3 and _repeats(b) >= 0.75)):
                     blocks.remove(b)
                     logos.append({"kind": "logo", "score": 1.0, "box": list(b["box"]), "on_object": on_prod(b), "vlm": True, "clip": round(p_, 2)})
         lp = CL.logo_probs(img, [l["box"] for l in logos if not l.get("vlm")]) if logos else None
@@ -863,4 +896,4 @@ def analyze(img):
     aspect = "landscape" if ratio > 1.3 else "story" if ratio < 0.62 else "portrait" if ratio < 0.9 else "square"
     return {"aspect": aspect, "ratio": round(ratio, 4), "background": background, "gradient": stops, "layers": layers,
             "debug": debug_picture(rgb, layers, raw_blocks, raw_logos),
-            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}, "model": vlm_name, "build": "aaa-fix19", "clip_status": clip_status}
+            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}, "model": vlm_name, "build": "aaa-fix20", "clip_status": clip_status}
