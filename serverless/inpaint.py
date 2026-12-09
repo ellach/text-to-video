@@ -306,7 +306,12 @@ def _blend(orig, field, mask, grain=True):
     sigma = float(hf[keep].std()) if keep.sum() > 100 else 0.0
     field = np.asarray(field, np.float32)
     f = field + (np.random.default_rng(0).normal(0, min(sigma, 5.0), field.shape[:2])[..., None] if grain else 0)
-    soft = cv2.GaussianBlur(mask.astype(np.float32) / 255.0, (0, 0), 8.0)[..., None]
+    # The soft edge lies OUTSIDE the erased area: inside it the fill is used completely. (A soft edge centred on the mask's own edge lets 10-30% of
+    # the old object's rim show through just inside the mask: a faint outline, a ghost of the old logo.)
+    r = 10
+    wide = cv2.dilate((mask > 0).astype(np.uint8), np.ones((2 * r + 1, 2 * r + 1), np.uint8)).astype(np.float32)
+    soft = cv2.GaussianBlur(wide, (0, 0), 8.0)[..., None]
+    soft = np.maximum(soft, (mask > 0).astype(np.float32)[..., None])
     return Image.fromarray(np.clip(o * (1 - soft) + f * soft, 0, 255).astype(np.uint8))
 
 
