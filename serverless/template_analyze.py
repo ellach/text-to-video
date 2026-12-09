@@ -205,6 +205,17 @@ def read_text(rgb):
                     SCORES.append({"what": "line", "box": [round(float(v)) for v in ln["box"]], "p": round(float(p_), 2)})
         except Exception as e:
             print("[analyze] line logo check skipped:", repr(e)[:150], flush=True)
+    # The detector can also return ONE box over a whole lockup (a logo, an "x", another logo) next to the boxes of its parts. That box is not a
+    # line of text: when it holds two or more parts that look like logos, it is dropped and the parts stay (otherwise the lockup joins the
+    # headlines below it into one big text block and the logos are lost in it).
+    def _frac_in(a, b):
+        iw = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+        ih = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+        return iw * ih / max(1e-6, (a[2] - a[0]) * (a[3] - a[1]))
+    _union = [ln for ln in lines if not ln["logoish"] and sum(1 for o in lines if o is not ln and o["logoish"] and _frac_in(o["box"], ln["box"]) > 0.6) >= 2]
+    if _union:
+        print("[analyze] dropped", len(_union), "lockup box(es) that only hold logos", flush=True)
+        lines = [ln for ln in lines if not any(ln is u for u in _union)]
     blocks = []
     for ln in lines:
         x0, y0, x1, y1 = ln["box"]
@@ -901,4 +912,4 @@ def analyze(img):
     aspect = "landscape" if ratio > 1.3 else "story" if ratio < 0.62 else "portrait" if ratio < 0.9 else "square"
     return {"aspect": aspect, "ratio": round(ratio, 4), "background": background, "gradient": stops, "layers": layers,
             "debug": debug_picture(rgb, layers, raw_blocks, raw_logos),
-            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}, "model": vlm_name, "build": "aaa-fix22", "clip_status": clip_status, "scores": list(SCORES)[:60]}
+            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}, "model": vlm_name, "build": "aaa-fix23", "clip_status": clip_status, "scores": list(SCORES)[:60]}
