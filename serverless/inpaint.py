@@ -529,6 +529,7 @@ def _extract_objects(img, foreground, keep, replace=None, spare=None, stamp=None
             return any(b[0] <= cx_ <= b[2] and b[1] <= cy_ <= b[3] for b in bb_)
         marks = [m for m in marks if _keep_mark(m)]
     st_ = [(k[0] * W, k[1] * H, (k[0] + k[2]) * W, (k[1] + k[3]) * H) for k in (stamp or []) if isinstance(k, (list, tuple)) and len(k) == 4]
+    tx_ = [(k[0] * W, k[1] * H, (k[0] + k[2]) * W, (k[1] + k[3]) * H) for k in (texts or []) if isinstance(k, (list, tuple)) and len(k) == 4]
     arr = np.asarray(img)
     out = []
     for comp in comps:
@@ -570,6 +571,11 @@ def _extract_objects(img, foreground, keep, replace=None, spare=None, stamp=None
                 whole = np.zeros((H, W), bool)
                 whole[max(0, int(sb[1])):int(sb[3]), max(0, int(sb[0])):int(sb[2])] = True
                 hole_w |= whole[y0:y1, x0:x1]
+        # text places of the page that lie on this object (a line printed on the box, a word on a tile): the user's words go there, so the old print goes
+        for tx in tx_:
+            tcx, tcy = int((tx[0] + tx[2]) / 2), int((tx[1] + tx[3]) / 2)
+            if 0 <= tcy < H and 0 <= tcx < W and solid[tcy, tcx] > 0 and (tx[2] - tx[0]) * (tx[3] - tx[1]) < 0.45 * obj_area:
+                hole |= _ink(img, tx, pad=4)[y0:y1, x0:x1]
         k_h = max(13, int(0.045 * max(x1 - x0, y1 - y0)) | 1)
         hole = cv2.dilate(hole.astype(np.uint8) * 255, np.ones((k_h, k_h), np.uint8)) > 0     # wide: tiles have soft edges and glow
         hole |= cv2.dilate(hole_w.astype(np.uint8) * 255, np.ones((9, 9), np.uint8)) > 0      # a mark taken out whole: only a little wider than the mark itself
