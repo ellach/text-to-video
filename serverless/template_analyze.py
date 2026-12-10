@@ -32,6 +32,7 @@ class AnalyzeError(Exception):
 import cv2
 import numpy as np
 
+LOCKUPS = []    # boxes of lockups (several logos in one row): the whole lockup is one place the page can spare
 SCORES = []     # what the logo-vs-text classifier said about every line and block (sent back for the debug recording)
 
 def repeat_score(rgb, box, scales=(0.45,0.6,0.75,0.9,1.0,1.15,1.35,1.6,2.0)):
@@ -215,6 +216,8 @@ def read_text(rgb):
     _union = [ln for ln in lines if not ln["logoish"] and sum(1 for o in lines if o is not ln and o["logoish"] and _frac_in(o["box"], ln["box"]) > 0.6) >= 2]
     if _union:
         print("[analyze] dropped", len(_union), "lockup box(es) that only hold logos", flush=True)
+        for u in _union:
+            LOCKUPS.append([round(u["box"][0] / rgb.shape[1], 4), round(u["box"][1] / rgb.shape[0], 4), round((u["box"][2] - u["box"][0]) / rgb.shape[1], 4), round((u["box"][3] - u["box"][1]) / rgb.shape[0], 4)])
         lines = [ln for ln in lines if not any(ln is u for u in _union)]
     blocks = []
     for ln in lines:
@@ -555,6 +558,7 @@ def plate_icon(rgb, plate, box):
 
 def analyze(img):
     SCORES.clear()
+    LOCKUPS.clear()
     """Only what the models find, with no sorting rules: text boxes (OCR detector), the person, products and logos
     (Grounding DINO), the person's exact outline (SAM) and the background colours (pixels no box covers)."""
     img = img.convert("RGB")
@@ -912,4 +916,4 @@ def analyze(img):
     aspect = "landscape" if ratio > 1.3 else "story" if ratio < 0.62 else "portrait" if ratio < 0.9 else "square"
     return {"aspect": aspect, "ratio": round(ratio, 4), "background": background, "gradient": stops, "layers": layers,
             "debug": debug_picture(rgb, layers, raw_blocks, raw_logos),
-            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}, "model": vlm_name, "build": "aaa-fix24", "clip_status": clip_status, "scores": list(SCORES)[:60]}
+            "found": {"text": len(blocks), "persons": len(people), "products": len(prods), "logos": len(logos), "decorations": len(decor_boxes), "icons": sum(1 for l in layers if l.get("plate_icon"))}, "model": vlm_name, "build": "aaa-fix25", "clip_status": clip_status, "scores": list(SCORES)[:60], "lockups": list(LOCKUPS)[:4]}

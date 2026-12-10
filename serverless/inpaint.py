@@ -405,6 +405,7 @@ def _extract_objects(img, foreground, keep, replace=None, spare=None, stamp=None
         return []
     rb = [(int(k[0] * W), int(k[1] * H), int((k[0] + k[2]) * W), int((k[1] + k[3]) * H)) for k in (replace or []) if isinstance(k, (list, tuple)) and len(k) == 4]
     pb = [(int(k[0] * W), int(k[1] * H), int((k[0] + k[2]) * W), int((k[1] + k[3]) * H)) for k in (place or []) if isinstance(k, (list, tuple)) and len(k) == 4]
+    tb2 = [(int(k[0] * W - 0.012 * W), int(k[1] * H - 0.012 * H), int((k[0] + k[2]) * W + 0.012 * W), int((k[1] + k[3]) * H + 0.012 * H)) for k in (texts or []) if isinstance(k, (list, tuple)) and len(k) == 4]
     text_px = None
     if replace is not None:
         text_px = np.zeros((H, W), bool)
@@ -438,6 +439,9 @@ def _extract_objects(img, foreground, keep, replace=None, spare=None, stamp=None
             if kin / area <= 0.5 and text_px is not None and float((comp & text_px).sum()) / area > 0.4:        # letters of a headline are text, not an object
                 # ...but only when they are one flat colour: a product with a big printed label is also mostly "text", and it must come back as a layer
                 # (a piece that is erased from the backdrop and not given back is simply lost)
+                # Writing that lies inside a text place the page fills with the user's words is the OLD writing: it never comes back as an object.
+                if tb2 and sum(int(comp[max(0, b[1]):b[3], max(0, b[0]):b[2]].sum()) for b in tb2) / area > 0.5:
+                    continue
                 if float(np.asarray(img)[comp].reshape(-1, 3).std(axis=0).mean()) < 32.0:
                     continue
             # a piece that lies in the place of the user's logo is the template's own logo: it goes, it does not come back as an object
@@ -631,7 +635,7 @@ def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None, sp
     kept_objects = []
     if keep or replace is not None:
         try:
-            kept_objects = _extract_objects(img, foreground, keep, replace, spare, stamp, brand, place)
+            kept_objects = _extract_objects(img, foreground, keep, replace, spare, stamp, brand, place, texts)
         except Exception as e:
             print("object extraction failed:", repr(e)[:300], flush=True)
     # places that stay but whose pieces could not be cut out as objects are held: nothing is erased inside them
