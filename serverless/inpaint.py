@@ -46,6 +46,48 @@ def _ink(img, box, pad=6):
     return m
 
 
+def _sweep_ink(img, mask, protect=None):
+    """A printed mark has soft edges, a tiny dot or a (R) next to it that the first mask misses; what stays is a pale ghost, and the fill
+    takes its colour from the leftovers. Next to every erased group of marks, any pixel that lies on the line between the backdrop colour
+    and that group's own ink colour (a fringe or a dot of the same print) belongs to the mark and is erased too.
+    Never inside `protect` (places and objects that stay)."""
+    import cv2
+    a = np.asarray(img.convert("RGB")).astype(np.float32)
+    m = mask > 0
+    if not m.any():
+        return mask
+    n, lab = cv2.connectedComponents(cv2.dilate(m.astype(np.uint8), np.ones((41, 41), np.uint8)), connectivity=8)
+    out = m.copy()
+    for gi in range(1, n):
+        zone_m = (lab == gi) & m
+        if zone_m.sum() < 80:
+            continue
+        zu = zone_m.astype(np.uint8)
+        near = cv2.dilate(zu, np.ones((37, 37), np.uint8)) > 0
+        ring = near & ~(cv2.dilate(zu, np.ones((21, 21), np.uint8)) > 0)
+        if protect is not None:
+            ring &= ~protect
+        if ring.sum() < 200:
+            continue
+        bg = np.median(a[ring], axis=0)
+        inside = zone_m & (np.abs(a - bg).sum(axis=2) > 120)
+        if inside.sum() < 40:
+            continue
+        v = np.median(a[inside], axis=0) - bg
+        span2 = float((v * v).sum())
+        if span2 < 80.0 ** 2:
+            continue
+        p = a - bg
+        t = (p * v).sum(axis=2) / span2
+        perp = np.sqrt(np.maximum(((p - t[..., None] * v) ** 2).sum(axis=2), 0))
+        cand = near & ~zone_m & (t > 0.3) & (perp < 0.2 * np.sqrt(span2))
+        cand = (cv2.dilate(cand.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0) & near
+        if protect is not None:
+            cand &= ~protect
+        out |= cand
+    return out.astype(np.uint8) * 255
+
+
 def _protected(fg, spare, place, W, H):
     """Foreground pieces that stay exactly as they are: those that lie (mostly) inside a place the user wants left alone (a partner's logo,
     an app icon). A piece that is mostly inside the place where the user's own logo goes is what is being replaced, so it is never protected."""
@@ -671,6 +713,20 @@ def clean(img, foreground, max_side=1536, passes=2, filler="sdxl", keep=None, sp
         if not words and not masks and not fine and ksol is None:
             break
         mask = build_mask(cur, words, masks)
+        try:   # fringes and dots of the same print that the first mask missed; never inside places or objects that stay
+            _prot = np.zeros(mask.shape[:2], bool)
+            if ksol is not None:
+                _prot |= cv2.dilate(ksol.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
+            for _b in list(spare or []) + list(hold or []):
+                if isinstance(_b, (list, tuple)) and len(_b) == 4:
+                    _y0, _y1 = max(0, int(_b[1] * cur.height)), int((_b[1] + _b[3]) * cur.height)
+                    _x0, _x1 = max(0, int(_b[0] * cur.width)), int((_b[0] + _b[2]) * cur.width)
+                    # a place that stays is protected; a wide box that mostly holds erased marks (a lockup around old logos) is not
+                    if _y1 > _y0 and _x1 > _x0 and (mask[_y0:_y1, _x0:_x1] > 0).mean() < 0.15:
+                        _prot[_y0:_y1, _x0:_x1] = True
+            mask = _sweep_ink(cur, mask, _prot)
+        except Exception as e:
+            print("ink sweep failed:", repr(e)[:200], flush=True)
         if ksol is not None:
             mask = np.maximum(mask, cv2.dilate(ksol.astype(np.uint8) * 255, np.ones((5, 5), np.uint8)))
         for fm in fine:                              # marks printed on a surface that stays: only their own pixels (a few px wider), nothing around
